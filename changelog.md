@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Features
+
+- `Tool.Input`, `KeepInputOpen`, `OnStart`, `OnOutput` and `Tool.ToolInput`, and an `input` parameter on `Exec`: a script feeds the standard input of any program it launches, or drives it from what the program prints, sync or async. See doc/api.md, Tool
+
+### Bugfixes
+
+- A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs
+- Windows: a shell whose working folder has a lower case drive letter (`c:\`, as VS Code starts its terminals) no longer compiles the scripts and builds the clang outputs again after one with `C:\`, and back. See doc/execution.md, The cache, and doc/extensions/clang.md, Up to date checks
+
 ## [1.7.24438319]
 
 ### Breaking changes

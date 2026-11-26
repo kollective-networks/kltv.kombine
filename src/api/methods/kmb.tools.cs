@@ -123,6 +123,138 @@ namespace Kltv.Kombine.Api {
 		public int Timeout { get; set; } = 0;
 
 		/// <summary>
+		/// Text written to the input of every command this tool launches, once it started, as it is (no newline
+		/// added), in UTF-8 without BOM. The input is then closed unless KeepInputOpen. Null, the default,
+		/// writes nothing and closes the input at once: a program that reads it gets the end of it instead of
+		/// waiting. The text is never logged nor kept in the result. Ignored with UseShell.
+		/// </summary>
+		public string? Input { get; set; } = null;
+
+		/// <summary>
+		/// If true, the input of every command stays open after Input was written, for the script to drive it
+		/// through the ToolInput handed to OnStart and OnOutput; the script closes it (ToolInput.Close), or it is
+		/// closed when the command exits, is killed or times out. Without OnStart or OnOutput nobody could
+		/// write or close it, so it is closed as if false. False by default.
+		/// </summary>
+		public bool KeepInputOpen { get; set; } = false;
+
+		/// <summary>
+		/// Delegate called once a command started, with the handle of its input.
+		/// </summary>
+		/// <param name="input">The input of the command.</param>
+		public delegate void CommandStarted(ToolInput input);
+
+		/// <summary>
+		/// Called once each command launched by this tool started, with the handle of its input, on the thread
+		/// that launched it. Null by default.
+		/// </summary>
+		public CommandStarted? OnStart { get; set; } = null;
+
+		/// <summary>
+		/// Delegate of the output fragments delivered with the input of the command that wrote them.
+		/// </summary>
+		/// <param name="text">The fragment, as OnStdout and OnStderr deliver it.</param>
+		/// <param name="error">True for a fragment of the standard error.</param>
+		/// <param name="input">The input of the command, to answer what it wrote.</param>
+		public delegate void CommandOutput(string text, bool error, ToolInput input);
+
+		/// <summary>
+		/// Called with every fragment a command writes to its standard output or error while it runs, together
+		/// with the input of that command, so the script can answer what the program printed. It runs on the
+		/// threads reading the output: writes to the input are queued and never block it. Null by default.
+		/// </summary>
+		public CommandOutput? OnOutput { get; set; } = null;
+
+		/// <summary>
+		/// The input of one command launched by a Tool: what the script writes to it while the command runs.
+		/// Writes are queued in order and written in UTF-8 without BOM, so a write never blocks, whatever the
+		/// program does. Nothing written is logged.
+		/// </summary>
+		public class ToolInput {
+
+			/// <summary>
+			/// The process whose input this is.
+			/// </summary>
+			private readonly ChildProcess process;
+
+			/// <summary>
+			/// Creates the handle of the input of a process.
+			/// </summary>
+			internal ToolInput(ChildProcess process, object? id) {
+				this.process = process;
+				Id = id;
+			}
+
+			/// <summary>
+			/// The id given to the command (QueueCommand, CommandAsync, CommandSync), null if none.
+			/// </summary>
+			public object? Id { get; }
+
+			/// <summary>
+			/// True while the input can be written: the command runs and its input was not closed.
+			/// </summary>
+			public bool IsOpen { get { return process.InputOpen; } }
+
+			/// <summary>
+			/// Writes a text as it is.
+			/// </summary>
+			/// <param name="text">The text.</param>
+			/// <returns>False if the input is closed.</returns>
+			public bool Write(string text) {
+				return process.WriteInput(text);
+			}
+
+			/// <summary>
+			/// Writes a text followed by a newline ("\n").
+			/// </summary>
+			/// <param name="text">The text.</param>
+			/// <returns>False if the input is closed.</returns>
+			public bool WriteLine(string text) {
+				return process.WriteInput(text + "\n");
+			}
+
+			/// <summary>
+			/// Closes the input once what was written before is written: the program reads the end of it.
+			/// </summary>
+			public void Close() {
+				process.CloseInput();
+			}
+		}
+
+		/// <summary>
+		/// Gives a process the input of this tool and its handle, and hooks OnOutput, before it is launched.
+		/// </summary>
+		/// <param name="p">The process.</param>
+		/// <param name="id">The id of the command.</param>
+		/// <returns>The handle of its input.</returns>
+		private ToolInput AttachInput(ChildProcess p, object? id) {
+			ToolInput input = new ToolInput(p, id);
+			p.Input = Input;
+			// Kept open only when someone holds the handle to write and close it
+			p.KeepInputOpen = KeepInputOpen && (OnStart != null || OnOutput != null);
+			CommandOutput? onOutput = OnOutput;
+			if (onOutput != null) {
+				p.OnStdoutLine += (string s) => { onOutput(s, false, input); };
+				p.OnStderrLine += (string s) => { onOutput(s, true, input); };
+			}
+			return input;
+		}
+
+		/// <summary>
+		/// Calls OnStart for a process just launched. An exception closes its input; an abort kills it and is
+		/// rethrown once it is gone.
+		/// </summary>
+		private void Started(ChildProcess p, ToolInput input) {
+			if (OnStart == null)
+				return;
+			try {
+				OnStart(input);
+			} catch (Exception ex) {
+				p.CallbackFailed(ex);
+			}
+		}
+
+		/// <summary>
 		/// Internal object to lock the tool for output order.
 		/// </summary>
 		private object Lock = new object();
@@ -222,14 +354,18 @@ namespace Kltv.Kombine.Api {
 				p.OnStderrLine += (string s) => { OnStderr(s); };
 			if (id != null)
 				p.Id = id;
+			ToolInput input = AttachInput(p, id);
 			if (p.Launch() == false) {
 				Msg.PrintWarningMod("[err] Error launching sync. Could not launch.", "."+ToolTag,Msg.LogLevels.Verbose);
 				return res;
 			}
+			Started(p, input);
 			if (p.WaitExit(Timeout, out int ExitCode) == false) {
 				Msg.PrintWarningMod("[err] Error launching sync. Cannot wait for the process to finish.", "."+ToolTag,Msg.LogLevels.Verbose);
 				return res;
 			}
+			// An abort raised by a callback of the script about this command aborts the script now that it is gone
+			p.RethrowCallbackAbort();
 			// Check against the expected exit code (zero by default)
 			if (ExitCode != ExpectedExitCode) {
 				Msg.PrintWarningMod("[err] Error launching sync. Executed with errors.", "."+ToolTag, Msg.LogLevels.Verbose);
@@ -406,6 +542,7 @@ namespace Kltv.Kombine.Api {
 				p.Id = id;
 			if (CommandAsyncResult != null)
 				p.UserData = CommandAsyncResult;
+			ToolInput input = AttachInput(p, id);
 			if (p.Launch() == false) {
 				Msg.PrintWarningMod("Error launching async. Could not launch: " + cmd, ".tool." + ToolTag, Msg.LogLevels.Verbose);
 				Interlocked.Decrement(ref PendingAsyncTasks);
@@ -417,6 +554,7 @@ namespace Kltv.Kombine.Api {
 			// The same time limit as the synchronous commands, enforced by a watchdog since nobody waits on it
 			if (Timeout > 0)
 				p.StartWatchdog(Timeout);
+			Started(p, input);
 			res = new(Array.Empty<string>(), Array.Empty<string>(), ToolStatus.Pending, 0);
 			return res;
 		}
@@ -429,6 +567,10 @@ namespace Kltv.Kombine.Api {
 			lock (Running) {
 				Running.Remove(proc);
 			}
+			// An abort raised by a callback about this command (its output, its start) cancels the batch, as an
+			// abort of the completion callback does
+			if (proc.CallbackException is ScriptAbortException)
+				CancelExecution = true;
 			// Set the state was success
 			ToolStatus status = ToolStatus.Success;
 			// Check against the desired exit code

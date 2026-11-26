@@ -1866,6 +1866,22 @@ public class Clang {
 		return "\nINCLUDE=" + KValue.Import("INCLUDE", "") + "\nLIB=" + KValue.Import("LIB", "") + "\nTOOL=" + resolved;
 	}
 
+	/// <summary>A drive letter in lower case at the start of a path inside a command line: after a
+	/// separator, a quote, an "=" or a one letter switch (-I, -L).</summary>
+	private static readonly Regex LowerDrive = new Regex(@"(?<=^|[\s""'=,;]|(?:^|[\s""'])[-/][A-Za-z])[a-z](?=:[\\/])", RegexOptions.Compiled);
+
+	/// <summary>
+	/// The command line as it is hashed: on Windows with the drive letter of every path in upper case,
+	/// so a path that reached the script from outside the working folder (an environment variable, an
+	/// argument) does not change the record by the casing of its drive. The rest stays as it is: a
+	/// define or a switch differing in case is another build. The tools receive the command unchanged.
+	/// </summary>
+	private static string CommandKey(string command) {
+		if (!Host.IsWindows())
+			return command;
+		return LowerDrive.Replace(command, m => m.Value.ToUpperInvariant());
+	}
+
 	/// <summary>The tool of a command line: its first token, quoted or not; of an archive command, the archiver.</summary>
 	private static string ToolOf(string command) {
 		string c = command.Trim();
@@ -1902,7 +1918,7 @@ public class Clang {
 			Msg.Print("clang: " + DepFile(output) + " is missing, " + output + " will be built", Msg.LogLevels.Verbose);
 			return false;
 		}
-		string commandHash = Hash(Encoding.UTF8.GetBytes(command + EnvironmentKey(command)));
+		string commandHash = Hash(Encoding.UTF8.GetBytes(CommandKey(command) + EnvironmentKey(command)));
 		string recordFile = source == null && inputs != null ? LinkRecordFile(output, inputs) : RecordFile(output);
 		string[] lines;
 		try {
@@ -1973,7 +1989,7 @@ public class Clang {
 	/// the edit for one it already has. A date past `to` is a clock of its own and not an edit.
 	/// </summary>
 	private void Record(string recordFile, string command, List<string> inputs, DateTime from, DateTime to) {
-		List<string> lines = new List<string> { RecordHeader, "command " + Hash(Encoding.UTF8.GetBytes(command + EnvironmentKey(command))) };
+		List<string> lines = new List<string> { RecordHeader, "command " + Hash(Encoding.UTF8.GetBytes(CommandKey(command) + EnvironmentKey(command))) };
 		foreach (string i in inputs.Distinct(StringComparer.OrdinalIgnoreCase)) {
 			string path = Path.IsPathRooted(i) ? i : Path.GetFullPath(i);
 			FileState? state = StateOf(path);

@@ -330,6 +330,10 @@ the link, the archiver) resolves to on the path, so a toolchain switch (another 
 Visual Studio, another clang first on the path) builds everything again instead of mixing objects
 built against two SDKs in one archive. The records of the earlier versions are made again once.
 
+On Windows the drive letters of the paths in the command line are hashed in upper case, so a path
+with a lower case drive (from a shell started in `c:\`, an environment variable, an argument)
+builds nothing again. The tools receive the command as it is.
+
 On Windows, the objects of the MSVC target carry the time of their compile unless the units are
 compiled with `-mno-incremental-linker-compatible`: without that switch, a unit compiled again
 from the same code gives different bytes, and the archive and the link behind it are made again.

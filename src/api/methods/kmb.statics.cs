@@ -125,10 +125,12 @@ namespace Kltv.Kombine.Api {
 		/// <param name="command">Command to execute.</param>
 		/// <param name="args">argument array for the command</param>
 		/// <param name="showoutput">if true, shows the output of the command.</param>
+		/// <param name="input">Text written to the input of the command, as it is, which is then closed (see Tool.Input). Never logged.</param>
 		/// <returns>Exitcode from the command.</returns>
-		public static int Exec(string command, string[]? args = null, bool showoutput = false) {
+		public static int Exec(string command, string[]? args = null, bool showoutput = false, string? input = null) {
 			Tool tool = new Tool(command);
 			tool.CaptureOutput = showoutput;
+			tool.Input = input;
 			Tool.ToolResult result = tool.CommandSync(command, args, null);
 			return result.ExitCode;
 		}
@@ -139,10 +141,12 @@ namespace Kltv.Kombine.Api {
 		/// <param name="command">Command to execute.</param>
 		/// <param name="args">argument array for the command</param>
 		/// <param name="showoutput">if true, shows the output of the command.</param>
+		/// <param name="input">Text written to the input of the command, as it is, which is then closed (see Tool.Input). Never logged.</param>
 		/// <returns>Exitcode from the command.</returns>
-		public static int Exec(string command, string? args = null, bool showoutput = false) {
+		public static int Exec(string command, string? args = null, bool showoutput = false, string? input = null) {
 			Tool tool = new Tool(command);
 			tool.CaptureOutput = showoutput;
+			tool.Input = input;
 			Tool.ToolResult result = tool.CommandSync(command, args, null);
 			return result.ExitCode;
 		}

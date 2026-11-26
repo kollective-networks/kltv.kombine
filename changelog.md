@@ -4,6 +4,8 @@
 
 - `Tool.Input`, `KeepInputOpen`, `OnStart`, `OnOutput` and `Tool.ToolInput`, and an `input` parameter on `Exec`: a script feeds the standard input of any program it launches, or drives it from what the program prints, sync or async. See doc/api.md, Tool
 
+- `GenVersionBuildNumber(int year = 24)`: the year of the prefix can be given (its last two digits); without it the prefix stays 24. See doc/api.md, Global functions
+
 ### Bugfixes
 
 - A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs

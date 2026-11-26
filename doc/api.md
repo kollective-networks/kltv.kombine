@@ -191,7 +191,7 @@ them without any class prefix.
 | `int MkbMajorVersion()` | Major version number. |
 | `int MkbMinorVersion()` | Minor version number. |
 | `int MkbHexVersion()` | Major+minor version encoded as a hex value. |
-| `string GenVersionBuildNumber()` | Generates a time-based build number: a two digit year prefix followed by the minutes elapsed since January 1st (UTC), zero padded to six digits (e.g. `24072788`). |
+| `string GenVersionBuildNumber(int year = 24)` | Generates a time-based build number: the last two digits of `year` followed by the minutes elapsed since January 1st (UTC), zero padded to six digits (e.g. `24072788`). The default, 24, keeps the numbers of existing callers; pass `DateTime.UtcNow.Year` for the prefix to follow the current year. |
 
 ```csharp
 // Compile every .cpp under src/ and stop on failure

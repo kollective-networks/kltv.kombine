@@ -585,6 +585,9 @@ public class Clang {
 		string defines = Join(Options.Defines.Select(v => "-D" + Q(v)));
 		string switchesCC = Join(Options.SwitchesCC.Select(v => (string)v));
 		string switchesCXX = Join(Options.SwitchesCXX.Select(v => (string)v));
+		// The resource compiler takes the same include folders and defines, in its own syntax
+		string rcIncludes = Join(Options.IncludeDirs.Select(v => "/I " + Q(v)));
+		string rcDefines = Join(Options.Defines.Select(v => "/D " + Q(v)));
 		// The -v of ClangVerbose goes to the compilers and not into the recorded command: it changes what the
 		// tools print, not what they produce, so turning it on to look at a build compiles nothing again
 		string verboseSwitch = Options.ClangVerbose ? "-v" : "";
@@ -613,7 +616,7 @@ public class Clang {
 				cmd = Options.RC;
 				property = "RC";
 				resource = true;
-				args = Join(new[] { Q(srcf), "/FO", Q(objf) });
+				args = Join(new[] { rcIncludes, rcDefines, Extra(src[a]), "/FO", Q(objf), Q(srcf) });
 			} else {
 				unit.Status = UnitStatus.Skipped;
 				return FailResult(ErrorCode.NotSupported, "the source " + src[a] + " has an extension outside CExtension, CppExtension and ResExtension", "Compile", abort);

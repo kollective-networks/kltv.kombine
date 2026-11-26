@@ -384,7 +384,7 @@ void TestVerbs(){
 	Check("objects written", Show(((string[])obj).All(o => File.Exists(o))), "true");
 	Check("dependency files written", Show(File.Exists(Path.Combine(Obj, "a.d")) && File.Exists(Path.Combine(Obj, "b.d"))), "true");
 	Check("records written", Show(File.Exists(Path.Combine(Obj, "a" + ObjExt + ".kdep"))), "true");
-	Check("ProcessFile called per C and C++ unit", processFileCalls.ToString(), units.Count(u => !u.EndsWith(".rc")).ToString());
+	Check("ProcessFile called per unit, resources too", processFileCalls.ToString(), units.Count().ToString());
 	Check("ProcessFile arguments applied", c.Units.First(u => u.Source.EndsWith("flag.c")).Status.ToString(), "Compiled");
 	Check("LastOutput kept", Show(clang.LastOutput != null), "true");
 	Check("compile database written", c.CompileDatabase.Length > 0 && File.Exists(db) ? "yes" : "no", "yes");

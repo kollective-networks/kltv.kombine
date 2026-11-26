@@ -60,11 +60,15 @@ namespace Kltv.Kombine {
 		/// Initializes the cache folders.
 		/// </summary>
 		internal static void Init() {
-			// Fetch cache folder
-			// In Windows we use the application data (following the standard, not like the microsoft itself with the .dotnet folders)
-			// For linux and osx we use the user profile folder (trying to use the standard as well)
+			// The cache lives in the application data folder of the user: %APPDATA% on Windows, $XDG_CONFIG_HOME
+			// or ~/.config on Linux and macOS. On those, .NET returns an empty path while the folder does not exist
+			// unless asked to create it; an empty path would put the cache in the working folder.
 			try {
-				string baseCacheFolder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
+				string baseCacheFolder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData, System.Environment.SpecialFolderOption.Create);
+				// Still none (no HOME): no cache rather than one relative to the working folder, or one in a shared
+				// temporary folder where another user could leave the compiled states mkb loads
+				if (string.IsNullOrEmpty(baseCacheFolder) || !Path.IsPathRooted(baseCacheFolder))
+					throw new InvalidOperationException("the application data folder of the user cannot be found" + (OperatingSystem.IsWindows() ? " (APPDATA)" : " (set HOME, or XDG_CONFIG_HOME)"));
 				CacheFolder = Path.GetFullPath(Path.Combine(baseCacheFolder, Constants.Cache_Folder));
 				if (!Directory.Exists(CacheFolder))
 					Directory.CreateDirectory(CacheFolder);

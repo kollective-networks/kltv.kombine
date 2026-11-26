@@ -1,4 +1,4 @@
-## [Unreleased]
+## [1.7.26474706]
 
 ### Features
 

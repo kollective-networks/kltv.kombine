@@ -424,11 +424,14 @@ void PublishOnGithub(Github github, string version) {
 		Msg.PrintAndAbort("changelog.md has no notes under '## [" + version + "]'.");
 	string releaseId = github.CreateRelease(tag, "Release " + version, notes, true);
 	if (releaseId == "")
-		Msg.PrintAndAbort("The GitHub release " + tag + " was not created.");
+		Msg.PrintAndAbort("The GitHub release " + tag + " was not created: " + github.LastError);
+	Msg.Print("GitHub release " + tag + ": id " + releaseId + ".");
 	if (!github.UploadAssets(releaseId, Packages()))
 		Msg.PrintAndAbort("The packages were not uploaded: " + github.LastError + ". Run 'mkb release' again to finish.");
+	Msg.Print("Packages uploaded.");
 	if (!github.PublishRelease(releaseId))
-		Msg.PrintAndAbort("The GitHub release " + tag + " was not published. Run 'mkb release' again to finish.");
+		Msg.PrintAndAbort("The GitHub release " + tag + " was not published: " + github.LastError + ". Run 'mkb release' again to finish.");
+	Msg.Print("GitHub release " + tag + " published.");
 }
 
 /// <summary>

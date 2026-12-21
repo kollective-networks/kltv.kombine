@@ -288,6 +288,7 @@ Reusable build scripts shipped in the [extensions](../extensions/) folder — se
 | :heavy_check_mark: | clang.doc: Markdown documentation from clang-doc output |
 | :heavy_check_mark: | git: clone, pull, status, hooks (patch not implemented yet) |
 | :heavy_check_mark: | github: create releases, upload assets, publish |
+| :heavy_check_mark: | github: sign-in without a token (GH_TOKEN, the repository's pinned account, gh), account and access checks, refs and tags, history, files, CI runs, pull requests, release list and asset downloads |
 | :heavy_check_mark: | bin2cpp: embed binary files into C++ sources, generated again by content |
 | :heavy_check_mark: | bin2obj: embed binary files into COFF, ELF and Mach-O object files, the format and the machine of the host by default or set, generated again by content, reproducible objects |
 | :heavy_check_mark: | nasm: assemble x86 and x86-64 sources with NASM into objects for any linker, alongside clang or another compiler; the format of the host by default or any other, output modes, results per unit, up to date checks by content through the dependency files of nasm, reproducible objects |

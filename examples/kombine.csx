@@ -120,6 +120,11 @@ int extensions(string[] args){
 	Msg.Print("----------------------------------------------------------");
 
 	Msg.Print("");
+	Msg.Print("Testing: github");
+	Run("github", "06.extensions/03.github/mkb.ext.github.csx", "test", args);
+	Msg.Print("----------------------------------------------------------");
+
+	Msg.Print("");
 	Msg.Print("Testing: modder");
 	Run("modder", "06.extensions/03.modder/mkb.ext.modder.csx", "test", args);
 	Msg.Print("----------------------------------------------------------");

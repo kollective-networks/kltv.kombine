@@ -420,6 +420,23 @@ void TestChanges(){
 	Git.Checkout(c1, "main", new CheckoutOptions { Force = true });
 	RawGit(c1, "reset", "--hard");
 	File.Delete(Path.Combine(c1, "intent.txt"));
+	// Modified files: the deleted ones are left out, staged or not, so a hook can format every file listed
+	Files.WriteTextFile(Path.Combine(c1, "file2.txt"), "changed\n");
+	Files.Delete(Path.Combine(c1, "file3.txt"));
+	RawGit(c1, "add", "-A");
+	Files.WriteTextFile(Path.Combine(c1, "src", "file1.txt"), "unstaged\n");
+	Files.Delete(Path.Combine(c1, "file4.txt"));
+	Folders.SetCurrentFolder(c1);
+	string staged = string.Join(",", (string[])Git.GetModifiedFiles(new string[0], new string[0]));
+	string unstaged = string.Join(",", (string[])Git.GetModifiedFiles(new string[0], new string[0], false));
+	string bypath = string.Join(",", (string[])Git.GetModifiedFiles(new[] { "src" }, new[] { ".txt" }));
+	Folders.CurrentFolderPop();
+	Check("GetModifiedFiles staged", staged, "file2.txt");
+	Check("GetModifiedFiles unstaged", unstaged, "src/file1.txt");
+	Check("GetModifiedFiles by path", "[" + bypath + "]", "[]");
+	Git.Diff(c1, new DiffOptions { Cached = true });
+	Check("Diff lists the deletion", string.Join(",", (string[])Git.LastDiff.Files), "file2.txt,file3.txt");
+	RawGit(c1, "reset", "--hard");
 	// Revisions
 	Check("RevParse HEAD~1", Show(Git.RevParse(c1, "HEAD~1") && Git.LastRevParse == HeadOf(Work)), "true");
 	Check("RevParse short", Show(Git.RevParse(c1, "HEAD", new RevParseOptions { Short = true, Abbrev = 8 }) && Git.LastRevParse.Length == 8), "true");

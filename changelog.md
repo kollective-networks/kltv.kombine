@@ -11,6 +11,7 @@
 
 ### Bugfixes
 
+- Git extension: `GetModifiedFiles` leaves out deleted files, staged or not. It listed them, so a pre-commit hook that formats the modified files failed on a file that no longer exists and blocked the commit. See doc/extensions/git.md
 - Child scripts give their caller's indentation back when they return: a child that aborted or failed inside an indented block, or opened a level and did not close it, left the rest of the caller's output shifted right, and a child that threw out of its run took one of its caller's own levels away
 - `Kombine()`: when a child fails and the caller aborts (`exitonerror`, the default), the child's whole reason is printed under the abort line. Only its first line was, so a child that did not compile showed "Errors found compiling the script: X" without the compiler errors, and unresolved references or versions required lost their details; they were only in `Engine.LastError` and at verbose level. With `exitonerror` false nothing changes: the caller reads `Engine.LastError`. See doc/api.md
 - A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs

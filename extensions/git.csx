@@ -1889,6 +1889,8 @@ public static class Git {
 	/// The modified files of the staging area (or of the working tree with staged false) of the
 	/// repository of the current folder, filtered by path prefixes and extensions; empty arrays mean no
 	/// filter. The one verb that returns its list, being an existing one; implemented over Diff.
+	/// Deleted files are left out: every file listed exists, so it can be formatted or checked (Diff
+	/// without a filter lists the deletions too).
 	/// </summary>
 	/// <param name="paths">Path prefixes to keep, relative to the repository; empty keeps every path.</param>
 	/// <param name="extensions">Extensions to keep (".c", ".h"); empty keeps every extension.</param>
@@ -1898,6 +1900,8 @@ public static class Git {
 		KList result = new KList();
 		DiffOptions o = new DiffOptions();
 		o.Cached = staged;
+		// Every kind of change but the deletions (a lower case letter excludes its kind)
+		o.Filter = "d";
 		if (!Diff(Folders.CurrentWorkingFolder, o))
 			return result;
 		foreach (string file in (string[])LastDiff.Files) {

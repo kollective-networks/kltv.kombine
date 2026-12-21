@@ -232,7 +232,8 @@ not part of a diff: `Add` them with `IntentToAdd` first.
 `KList GetModifiedFiles(string[] paths, string[] extensions, bool staged = true)` keeps its
 list result, being an existing verb: the modified files of the index (or of the working tree
 with `staged` false) of the repository of the current folder, filtered by path prefixes and
-extensions.
+extensions. Deleted files are left out, so every file listed exists and can be formatted or
+checked; `Diff` without a filter lists the deletions too.
 
 ### LsFiles, CheckIgnore, RevParse, MergeBase
 

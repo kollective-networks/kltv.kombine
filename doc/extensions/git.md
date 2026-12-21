@@ -352,7 +352,7 @@ The profile of the source, from its remote URL and local configuration (`Git.Las
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `bool Enabled` | false | Turns the feature on for `Clone`, `Pull`, `Fetch`, `Push`, `LsRemote` and `Submodule`; every one of them takes an `Inherit` property to override it per call. |
-| `string? Source` | null, the repository of the script | Another repository to take the profile from. |
+| `string? Source` | null, the repository of the script | Another repository to take the profile from. The profile of a source is read once and kept; assigning new settings to `Git.Inherit` reads the sources again. |
 | `InheritScope Scope` | `Owner` | `Owner`: same host and owner. `Host`: same host, any owner. Another host never. |
 | `string[]? Include`, `string[]? Exclude` | null | URL prefixes always or never in scope, any form of the URL, same host only. |
 | `bool Probe` | true | The target is tried anonymously first; a public repository is cloned plainly. One round trip per target. |
@@ -379,5 +379,16 @@ A word on the ssh rewrite: the child is cloned with the converted URL and its or
 ssh URL from then on, so every later command, by the extension or typed by hand, uses the key;
 a script comparing the origin with the https URL it gave must canonicalize first, which
 `ExpectedRemote` does.
+
+The pin of a `Helper` profile keeps every value of a key, in the order of the source, the empty
+value included: git reads `credential.helper` as a list, and an empty entry resets the helpers
+set before it (the global ones), so a source with `credential.helper` set to `""` and then
+`manager` gives the cloned target the same two entries, and the global helper never runs for
+it. The same holds for `credential.<url>.helper` and every other repeated `credential.*` key.
+A key is written whole each time: its old values are removed first, so a second pin never
+adds on top. `Pull` and `Fetch` refresh the pin of a target holding the marker: the keys
+follow the source, and a key the source no longer has is removed from the target. A key the
+marker does not name, set by hand in the target, is left alone. The marker names each key
+once, and nothing secret is written.
 
 [Back to the extensions index](../extensions.md)

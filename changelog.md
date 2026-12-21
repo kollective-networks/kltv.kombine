@@ -4,6 +4,9 @@
 
 ### Bugfixes
 
+- Git extension, authentication inheritance: the pin of a `Helper` profile keeps every value of a repeated `credential.*` key (`credential.helper`, `credential.<url>.helper`), in the order of the source, the empty value that resets the global helpers included; it kept only the last one, so the global credential manager still ran in the cloned target. A key is replaced whole, never added on top; `Pull` and `Fetch` refresh it the same way and remove the keys the source dropped, leaving the keys set by hand alone. Assigning `Git.Inherit` reads the sources again. A clone by commit keeps a `CloneOptions.Config` key given twice. See doc/extensions/git.md, Authentication inheritance
+- `Tool.CommandSync` with an argument array: an empty argument reaches the program as an empty argument; it was lost, and the program read the next one in its place
+
 ## [1.8.26511000]
 
 ### Features

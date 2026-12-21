@@ -16,6 +16,7 @@
 		[6/9] Hooks
 		[7/9] Large files                the git lfs command
 		[8/9] Authentication inheritance the decisions, offline: hosts under the reserved .invalid domain
+		                                 and the pin of a helper profile, its target redirected to a local repository
 		[9/9] Authentication inheritance a private repository, given through the environment:
 		                                 kltv_token                a GitHub token for kollective-networks/kltv.kombine.test.repo;
 		                                                           the source that authenticates is made here with it
@@ -804,8 +805,78 @@ void TestDecisions(){
 	Check("error code", Git.LastError.Code.ToString(), "NotFound");
 	Git.Clone("https://git.example.invalid/foo/repo2.git", Dest(), null, quick);
 	Check("no source, quiet", Show(Git.LastClone.Inherited), "false");
+	TestHelperPin(root, Dest);
 	Git.Inherit = new InheritSettings();
 	EndBanner();
+}
+
+/// <summary>
+/// The pin of a helper profile: every value of a credential key that repeats, in the source's order,
+/// the empty value (git's reset of the helper list) included, after the clone and after every
+/// refresh; a source change reaching the clone; a key set by hand left alone. The target is a
+/// .invalid URL that the clone's own configuration redirects to a local bare repository, so the
+/// clone and the pulls succeed offline, and no helper is ever called (a local transport asks none).
+/// </summary>
+void TestHelperPin(string root, Func<string> Dest){
+	string source = SourceRepo(root, "helper", "https://git.example.invalid/foo/repo1.git");
+	string perHost = "credential.https://git.example.invalid.helper";
+	RawGit(source, "config", "--local", "--add", "credential.helper", "");
+	RawGit(source, "config", "--local", "--add", "credential.helper", "kombine-test-helper one");
+	RawGit(source, "config", "--local", "--add", perHost, "");
+	RawGit(source, "config", "--local", "--add", perHost, "kombine-test-helper host");
+	Git.Inherit = new InheritSettings { Enabled = true, Source = source, Probe = false };
+	Git.Info(source);
+	Check("helper source: AuthKind", Git.LastInfo.AuthKind.ToString(), "Helper");
+	string bare = Path.Combine(root, "helper.target.git");
+	RawGit(root, "clone", "--bare", "-q", source, bare);
+	string redirect = "url." + Path.GetFullPath(bare).Replace('\\', '/') + ".insteadOf=https://git.example.invalid/foo/repo2.git";
+	string target = Dest();
+	bool cloned = Git.Clone("https://git.example.invalid/foo/repo2.git", target, null, new CloneOptions { Submodules = SubmoduleMode.None, Timeout = 30000, Config = new string[] { redirect } });
+	Check("helper profile: cloned, inherited", Show(cloned) + ", " + Show(Git.LastClone.Inherited), "true, true");
+	Check("credential.helper pinned", Values(target, "credential.helper"), "[] [kombine-test-helper one]");
+	Check("per host helper pinned", Values(target, perHost), "[] [kombine-test-helper host]");
+	Check("marker names each key once", Values(target, "kombine.inherited.keys"), "[credential.helper," + perHost + "]");
+	// A refresh (Pull, Fetch) writes the same lists again, never one on top of the other
+	Check("Pull, refreshed", Show(Git.Pull(target, new PullOptions { Submodules = false, Timeout = 30000 })), "true");
+	Check("Fetch, refreshed", Show(Git.Fetch(target, new FetchOptions { Timeout = 30000 })), "true");
+	Check("credential.helper after refreshes", Values(target, "credential.helper"), "[] [kombine-test-helper one]");
+	Check("per host helper after refreshes", Values(target, perHost), "[] [kombine-test-helper host]");
+	// The source changes: another helper, the per host one dropped, a username the clone has by hand
+	RawGit(target, "config", "--local", "credential.username", "by-hand");
+	RawGit(source, "config", "--local", "--unset-all", "credential.helper");
+	RawGit(source, "config", "--local", "--add", "credential.helper", "");
+	RawGit(source, "config", "--local", "--add", "credential.helper", "kombine-test-helper two");
+	RawGit(source, "config", "--local", "--unset-all", perHost);
+	RawGit(source, "config", "--local", "credential.username", "from-source");
+	Git.Inherit = new InheritSettings { Enabled = true, Source = source, Probe = false };
+	Check("Pull after the source changed", Show(Git.Pull(target, new PullOptions { Submodules = false, Timeout = 30000 })), "true");
+	Check("credential.helper follows the source", Values(target, "credential.helper"), "[] [kombine-test-helper two]");
+	Check("per host helper dropped", Values(target, perHost), "(none)");
+	Check("key set by hand left alone", Values(target, "credential.username"), "[by-hand]");
+	Check("marker follows", Values(target, "kombine.inherited.keys"), "[credential.helper]");
+	string configText = Files.ReadTextFile(Path.Combine(target, ".git", "config"));
+	Check("no header written", Show(configText.Contains("extraheader")), "false");
+	// A clone by commit writes a key given twice in Config with both values, as git clone -c does
+	string byCommit = Dest();
+	bool pinnedOk = Git.Clone("https://git.example.invalid/foo/repo2.git", byCommit, null, new CloneOptions { Submodules = SubmoduleMode.None, Timeout = 30000, Commit = HeadOf(source), Config = new string[] { redirect, "kombine.test=one", "kombine.test=two" } });
+	Check("clone by commit", Show(pinnedOk), "true");
+	Check("Config key given twice", Values(byCommit, "kombine.test"), "[one] [two]");
+	Check("credential.helper pinned by commit", Values(byCommit, "credential.helper"), "[] [kombine-test-helper two]");
+}
+
+/// <summary>
+/// Every local value of a configuration key, in order, each in brackets (an empty value is "[]"),
+/// or "(none)" when the key is not set.
+/// </summary>
+string Values(string repo, string key){
+	Tool tool = new Tool("git");
+	ToolResult r = tool.CommandSync("git", new string[] { "-C", repo, "config", "--local", "--get-all", key });
+	if (r.ExitCode != 0)
+		return "(none)";
+	List<string> lines = string.Concat(r.Stdout).Replace("\r", "").Split('\n').ToList();
+	if (lines.Count > 0 && lines[lines.Count - 1] == "")
+		lines.RemoveAt(lines.Count - 1);
+	return string.Join(" ", lines.Select(l => "[" + l + "]"));
 }
 
 /// <summary>
@@ -854,7 +925,8 @@ CommitOptions Identity(){
 bool RawGit(string cwd, params string[] args){
 	Tool tool = new Tool("git");
 	List<string> full = new List<string> { "-C", cwd, "-c", "user.name=Kombine Test", "-c", "user.email=test@kombine.local" };
-	full.AddRange(args);
+	// An empty argument is given as "", which every engine passes as one
+	full.AddRange(args.Select(a => a.Length == 0 ? "\"\"" : a));
 	ToolResult r = tool.CommandSync("git", full.ToArray());
 	if (r.ExitCode != 0)
 		Msg.PrintError("fixture command failed: git " + string.Join(" ", args) + ": " + string.Join(" ", r.Stderr).Trim());

@@ -317,6 +317,10 @@ namespace Kltv.Kombine.Api {
 					if (arg.Contains(' ') && !arg.StartsWith("\"")) {
 						arg = "\"" + arg.Replace("\"", "\\\"") + "\"";
 					}
+					// An empty argument is quoted too, so it reaches the tool as an empty argument
+					// instead of being lost
+					if (arg.Length == 0)
+						arg = "\"\"";
 					argsstr += " " + arg;
 				}
 			}

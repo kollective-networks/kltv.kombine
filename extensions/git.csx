@@ -961,9 +961,18 @@ public static class Git {
 	/// <summary>
 	/// The authentication inheritance policy: with Inherit.Enabled, the transfer verbs against a
 	/// repository of the same host and owner as the source reuse the authentication of the source. See
-	/// InheritSettings and the header of the file.
+	/// InheritSettings and the header of the file. The profile of a source is read once and kept;
+	/// assigning new settings reads the sources again.
 	/// </summary>
-	public static InheritSettings Inherit { get; set; } = new InheritSettings();
+	public static InheritSettings Inherit {
+		get { return inherit; }
+		set {
+			inherit = value ?? new InheritSettings();
+			lock (ProfileCache)
+				ProfileCache.Clear();
+		}
+	}
+	private static InheritSettings inherit = new InheritSettings();
 
 	// ---------------------------------------------------------------- what the verbs found
 
@@ -1069,10 +1078,12 @@ public static class Git {
 				System.Threading.Thread.Sleep(delay);
 				c.BeforeRetry?.Invoke();
 			}
-			lastCommandLine = "git " + string.Join(" ", args.Select(a => a.Contains(' ') ? "\"" + a + "\"" : a));
+			lastCommandLine = "git " + string.Join(" ", args.Select(a => a.Length == 0 ? "\"\"" : a.Contains(' ') ? "\"" + a + "\"" : a));
 			Msg.Print("git: " + Mask(lastCommandLine), Msg.LogLevels.Verbose);
 			progress?.Start();
-			result = tool.CommandSync("git", args.ToArray());
+			// An empty argument (the value of a credential.helper reset) is given as "": the engine adds an
+			// empty one as nothing up to 1.8, and git would read the next word in its place
+			result = tool.CommandSync("git", args.Select(a => a.Length == 0 ? "\"\"" : a).ToArray());
 			bool ok = result.ExitCode == 0;
 			progress?.Finish(ok);
 			if (!c.Internal)
@@ -1403,6 +1414,46 @@ public static class Git {
 		c.Path = path;
 		c.Internal = true;
 		c.Args.AddRange(new string[] { "config", "--local", key, value });
+		c.Output = GitOutput.Silent;
+		return Ok(Run(c));
+	}
+
+	/// <summary>
+	/// Adds one value to a local configuration key, after the values it has (git config --add): the way
+	/// a key that repeats, as credential.helper, keeps every value in order. An empty value is a value.
+	/// </summary>
+	private static bool ConfigAdd(string path, string key, string value) {
+		Command c = new Command();
+		c.Path = path;
+		c.Internal = true;
+		c.Args.AddRange(new string[] { "config", "--local", "--add", key, value });
+		c.Output = GitOutput.Silent;
+		return Ok(Run(c));
+	}
+
+	/// <summary>
+	/// Removes every value of a local configuration key (git config --unset-all). A key not set is no
+	/// failure: true when the key is not there afterwards.
+	/// </summary>
+	private static bool ConfigUnsetAll(string path, string key) {
+		Command c = new Command();
+		c.Path = path;
+		c.Internal = true;
+		c.Args.AddRange(new string[] { "config", "--local", "--unset-all", key });
+		c.Output = GitOutput.Silent;
+		ToolResult r = Run(c);
+		// 5: the key was not set
+		return Ok(r) || r.ExitCode == 5;
+	}
+
+	/// <summary>
+	/// True when a local configuration key has at least one value, an empty one included.
+	/// </summary>
+	private static bool ConfigHas(string path, string key) {
+		Command c = new Command();
+		c.Path = path;
+		c.Internal = true;
+		c.Args.AddRange(new string[] { "config", "--local", "--get-all", key });
 		c.Output = GitOutput.Silent;
 		return Ok(Run(c));
 	}
@@ -2547,11 +2598,12 @@ public static class Git {
 			return Fail(r, path);
 		if (!o.DetachedHeadAdvice)
 			ConfigSet(path, "advice.detachedHead", "false");
+		// Added in order, as git clone -c writes them: a key given twice keeps both values
 		if (o.Config != null)
 			foreach (string e in o.Config) {
 				int eq = e.IndexOf('=');
 				if (eq > 0)
-					ConfigSet(path, e.Substring(0, eq), e.Substring(eq + 1));
+					ConfigAdd(path, e.Substring(0, eq), e.Substring(eq + 1));
 			}
 		Command remote = new Command();
 		remote.Path = path;
@@ -3625,11 +3677,15 @@ public static class Git {
 	/// ssh profile (its origin is already ssh), the credential helper entries of a helper profile, the
 	/// identity; and the marker naming the keys written and the source, so a refresh rewrites only
 	/// those. Tokens and headers are never written.
+	/// A key that repeats (credential.helper, credential.&lt;url&gt;.helper) gets every value of the source,
+	/// in the source's order, the empty value (git's reset of the helper list) as an entry of its own:
+	/// each key is cleared first, then its values added, so running it again leaves the same list. The
+	/// keys pinned before that the source no longer has are cleared. On a refresh, a key the target has
+	/// that the marker does not name was set by hand, and is left as it is.
 	/// </summary>
-	private static void Pin(string path, Plan plan) {
+	private static void Pin(string path, Plan plan, bool refresh = false) {
 		if (plan.Profile == null)
 			return;
-		List<string> keys = new List<string>();
 		List<string> entries = new List<string>();
 		if (plan.Profile.Kind == AuthKind.Ssh && plan.InsteadOf.Length > 0)
 			entries.Add(plan.InsteadOf);
@@ -3641,29 +3697,66 @@ public static class Git {
 			if (plan.Profile.Email.Length > 0)
 				entries.Add("user.email=" + plan.Profile.Email);
 		}
+		// The values of each key, in the source's order; the keys in the order they first appear
+		List<string> order = new List<string>();
+		Dictionary<string, List<string>> values = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 		foreach (string entry in entries) {
 			int eq = entry.IndexOf('=');
 			if (eq <= 0)
 				continue;
 			string key = entry.Substring(0, eq);
-			if (ConfigSet(path, key, entry.Substring(eq + 1)) && !keys.Contains(key))
+			if (!values.ContainsKey(key)) {
+				values[key] = new List<string>();
+				order.Add(key);
+			}
+			values[key].Add(entry.Substring(eq + 1));
+		}
+		List<string> before = (ConfigGet(path, "kombine.inherited.keys") ?? string.Empty)
+			.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+		List<string> keys = new List<string>();
+		foreach (string key in order) {
+			if (refresh && !before.Contains(key) && ConfigHas(path, key)) {
+				Msg.Print("git: inherit: " + key + " of " + path + " was set by hand, left as it is", Msg.LogLevels.Verbose);
+				continue;
+			}
+			if (!ConfigUnsetAll(path, key)) {
+				Msg.PrintWarning("git: inherit: " + key + " not pinned into " + path + ": its values could not be cleared", Msg.LogLevels.Verbose);
+				continue;
+			}
+			int written = 0;
+			foreach (string value in values[key])
+				if (ConfigAdd(path, key, value))
+					written++;
+			if (written < values[key].Count)
+				Msg.PrintWarning("git: inherit: " + key + " pinned into " + path + " with " + written + " of its " + values[key].Count + " values", Msg.LogLevels.Verbose);
+			// Marked once anything was written, so the next refresh owns the key and rewrites it whole
+			if (written > 0)
 				keys.Add(key);
 		}
+		// The keys pinned before that this pin does not write any more
+		foreach (string key in before)
+			if (!values.ContainsKey(key))
+				ConfigUnsetAll(path, key);
 		if (keys.Count > 0) {
 			ConfigSet(path, "kombine.inherited.keys", string.Join(",", keys));
 			ConfigSet(path, "kombine.inherited.source", plan.Profile.Source);
 			Msg.Print("git: inherit: pinned " + string.Join(", ", keys) + " into " + path, Msg.LogLevels.Verbose);
+		} else if (before.Count > 0) {
+			ConfigUnsetAll(path, "kombine.inherited.keys");
+			ConfigUnsetAll(path, "kombine.inherited.source");
+			Msg.Print("git: inherit: nothing pinned into " + path + " any more", Msg.LogLevels.Verbose);
 		}
 	}
 
 	/// <summary>
 	/// Rewrites the pinned keys of a target when the marker says the extension wrote them, so a source
-	/// that changed its account propagates; values the user set by hand are never touched.
+	/// that changed its account propagates (every value, in order, the empty one included); values the
+	/// user set by hand are never touched.
 	/// </summary>
 	private static void Refresh(string path, Plan plan) {
 		string? marked = ConfigGet(path, "kombine.inherited.keys");
 		if (string.IsNullOrEmpty(marked))
 			return;
-		Pin(path, plan);
+		Pin(path, plan, true);
 	}
 }

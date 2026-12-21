@@ -114,7 +114,7 @@ third party unit) without changing the counts.
 The configuration of an instance. `SetAsDefault()` stores it in the `Share` registry as the
 defaults every new `Clang` instance copies, in this script and in its child scripts (every
 property, the lists as new lists, so a change on an instance never touches the shared object;
-the first call of the run sets the defaults). Every default corresponds to what the previous
+in one script the last call sets the defaults). Every default corresponds to what the previous
 extension did.
 
 The defaults may have been set by another copy of the extension: a parent script that builds this
@@ -123,13 +123,35 @@ by property, and three members read and write them across copies:
 
 | Member | Meaning |
 | --- | --- |
-| `static object? SharedDefaults()` | The defaults stored by `SetAsDefault()`, whichever copy of the extension stored them; null when none were. |
+| `static object? SharedDefaults()` | The defaults stored by `SetAsDefault()` in this script, or its copy of its parent's, whichever copy of the extension stored them; null when none were. |
 | `void CopyFrom(object source)` | Copies every property of another options object into this one, matched by name (an enum by the name of its value), the lists as new lists. A property the source lacks, or has with another type, is left as it is. |
 | `void CopyInto(object target)` | The same the other way: every property of this one into another options object. |
+| `object Clone()` | A copy of these options, as `CopyFrom` makes it; the engine takes one for every child script. |
 
-A project built inside another one finds the parent's defaults shared already, and the registry keeps
-the first: it reads them with `CopyFrom`, adds its own switches and defines, lends the result to the
-shared object with `CopyInto` for its build, and gives the parent's back with `CopyInto` once it ends.
+A project built inside another one finds the parent's defaults in its own copy: a new instance starts
+from them, the project adds its own switches and defines and calls `SetAsDefault()`, for itself and its
+child scripts only. The parent's are never touched, so nothing is lent with `CopyInto` nor given back.
+
+```csharp
+Clang clang = new Clang();                    // starts from the parent's defaults, if any
+clang.Options.Defines.Add("MY_PROJECT=1");
+clang.Options.SetAsDefault();                 // for this script and its children only
+Kombine("src/lib/mylib.csx", "build", args);  // builds with them
+```
+
+The defaults are a stack, one level per script:
+
+- Every child script receives its own copy of its parent's defaults when it starts.
+- A child that calls `SetAsDefault()`, or changes its copy, changes the defaults of itself and of the
+  child scripts it starts afterwards.
+- When the child returns, whether it succeeded, failed or aborted, its level is gone: the parent's
+  defaults are never touched by a child.
+- In one script the last call of `SetAsDefault()` wins. The object itself is stored, so a change made
+  to it afterwards reaches the child scripts started after the change.
+- The compile database and `Clang.Status` are not part of the stack: they are one for the whole run.
+
+An engine older than `Share.SetScoped` keeps the previous behavior: the first `SetAsDefault()` of the
+run sets the defaults, and every script shares that one object.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
@@ -144,6 +166,7 @@ shared object with `CopyInto` for its build, and gives the parent's back with `C
 | `KList IncludeDirs`, `Defines` | empty | `-I` and `-D` of every unit. |
 | `KList SwitchesCC`, `SwitchesCXX` | empty | Switches of the C and C++ units. |
 | `KList LibraryDirs`, `Libraries`, `SwitchesLD` | empty | `-L`, `-l` (a full path is passed as it is) and switches of the link. |
+| `KList WholeLibraries` | empty | Static archives linked whole: every object of them goes into the output, also the ones nothing references (objects that only register themselves). A name is searched in `LibraryDirs` as `libname.a`, `name.lib`, `name.a`, `libname.lib`; a value with a directory is the file. Each must exist (`NotFound` otherwise) and is an input of the link. See [Linker](#linker). |
 | `int ConcurrentBuild` | the number of processors | Units compiled, and files formatted, in parallel. |
 | `bool Verbose` | false | The extension prints its own details: the listings and the response file messages, in the `Progress` and `Detailed` modes. |
 | `bool ClangVerbose` | false | `-v` to the compilers and to the linker, `rcsv` to the archiver; their extra lines show in the `Detailed` mode. Turning it on or off builds nothing again. |
@@ -211,7 +234,32 @@ and counts as an input when found, so a rebuilt library links the executable aga
 is `CXX` as driver, the linker of `LD`, `SwitchesLD`, `-shared` for a shared library and `-v`
 with `ClangVerbose`. When the command line exceeds what the platform allows the arguments go
 through a response file in the temp folder, removed afterwards whatever happens. `LastLinker`, a
-`LinkResult`: `Output`, `UpToDate`, `Objects`, `Shared`, `Warnings`, `Errors`, `Diagnostics`.
+`LinkResult`: `Output`, `UpToDate`, `Objects`, `Shared`, `WholeLibraries`, `Warnings`, `Errors`,
+`Diagnostics`.
+
+The archives of `WholeLibraries` are linked whole: a linker takes from an archive only the objects
+that resolve a symbol, so an object that nothing references (one that registers itself from a
+static constructor, a linker set or a module table) is dropped; linked whole, every object goes in.
+Each must be found as a file, and counts as an input like the libraries: an archive made again, or
+a change of the list, links again. They go after the objects and before `Libraries`, with the
+switch of the target of the driver, the `--target` of `SwitchesLD` or else what `CXX -dumpmachine`
+answers (asked once per run):
+
+| Target | Switches |
+| --- | --- |
+| MSVC (`*-windows-msvc`) | `-Xlinker /WHOLEARCHIVE:file` per archive |
+| Apple (`*-apple-*`) | `-Xlinker -force_load -Xlinker file` per archive |
+| Any other (ELF, MinGW) | `-Wl,--whole-archive files -Wl,--no-whole-archive` |
+
+A library listed in `Libraries` too is linked whole only. With `WholeLibraries` empty the command
+is the one it always was, so an existing script links nothing again.
+
+```csharp
+clang.Options.LibraryDirs = new KList { "out/lib" };
+clang.Options.Libraries = new KList { "z" };
+clang.Options.WholeLibraries = new KList { "plugins", "drivers" };
+clang.Linker(objs, "out/bin/app" + clang.Options.BinaryExtension);
+```
 
 ### Format
 
@@ -260,7 +308,7 @@ if (!clang.VersionCheck(16, 0, 0))
 | --- | --- | --- |
 | `Compile` | `CompileResult LastCompile` | `Units`, `Queued`, `Compiled`, `UpToDate`, `Warnings`, `Errors`, `Failed`, `CompileDatabase`, `Cancelled` |
 | `Librarian` | `LinkResult LastLibrarian` | `Output`, `UpToDate`, `Objects`, `Warnings`, `Errors`, `Diagnostics` |
-| `Linker` | `LinkResult LastLinker` | `Output`, `UpToDate`, `Objects`, `Shared`, `Warnings`, `Errors`, `Diagnostics` |
+| `Linker` | `LinkResult LastLinker` | `Output`, `UpToDate`, `Objects`, `Shared`, `WholeLibraries`, `Warnings`, `Errors`, `Diagnostics` |
 | `Format` | `FormatResult LastFormat` | `Files`, `Failed`, `Diagnostics` |
 | every verb | `ApiError LastError`, `string LastOutput` | the failure (`NotFound`, `Failed`, `InvalidArgument`, `NotSupported`, `IoError`) and the text of the tools |
 | the run | `ClangStatus Clang.Status` | `Queued`, `Completed`, `Warnings`, `Errors` accumulated over every compile, link, archive and format of the script and its child scripts; `Reset()` starts over, `Print()` prints them in one line |
@@ -309,7 +357,7 @@ looked at once per verb call, whatever the number of units that include it, so a
 hundreds of units with the system headers tracked takes a fraction of a second. The inputs of a
 unit are its source and every header of the dependency file the compiler wrote with `-MD`
 (system headers included, so a changed SDK recompiles what uses it); of a resource unit, the
-files its script names; of an archive, its objects; of a link, its objects and the libraries of
+files its script names; of an archive, its objects; of a link, its objects, the archives linked whole and the libraries of
 the options found in the library paths. Two guarantees follow: a file touched without an edit (a
 branch switched and switched back, a checkout, a copy) builds nothing, neither the unit nor the
 archive and the link behind it, and an edit dated older than the output still builds. The one

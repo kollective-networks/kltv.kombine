@@ -203,6 +203,12 @@ namespace Kltv.Kombine {
 		public Dictionary<string,object> SharedObjects { get; set; } = new Dictionary<string,object>();
 
 		/// <summary>
+		/// The names of the shared objects set with Share.SetScoped: a child script receives a copy of each
+		/// one instead of the object itself.
+		/// </summary>
+		public HashSet<string> ScopedObjects { get; set; } = new HashSet<string>(StringComparer.Ordinal);
+
+		/// <summary>
 		/// The content hash of the script text this state belongs to
 		/// </summary>
 		public string ScriptHash { get; set; } = string.Empty;

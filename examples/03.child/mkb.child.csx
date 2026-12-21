@@ -25,6 +25,12 @@ class TestObject{
 	public KList List {get;set;} = new KList();
 }
 
+// A scoped object must copy itself: every child script receives its own copy
+class ScopedObject : ICloneable{
+	public string Name {get;set;} = string.Empty;
+	public object Clone(){ return new ScopedObject { Name = Name }; }
+}
+
 /// <summary>
 /// Exercises the child script API: values exported to the environment, objects shared between
 /// scripts, the run wide registry, nested child scripts and tool execution. Every child verifies
@@ -54,6 +60,12 @@ int test(string[] args){
 	Check("Share.Set myobj", Show(Share.Set("myobj", obj)), "true");
 	Check("Share.Set again", Show(Share.Set("myobj", obj)), "false");
 	Check("Share.Get myobj", Show(object.ReferenceEquals(Share.Get("myobj"), obj)), "true");
+	// Scoped objects are replaced in this script and copied for every child; they must be ICloneable
+	Check("Share.SetScoped not cloneable", Show(Share.SetScoped("myscoped", obj)) + ", " + Share.LastError.Code, "false, InvalidArgument");
+	ScopedObject first = new ScopedObject { Name = "first" };
+	ScopedObject second = new ScopedObject { Name = "second" };
+	Check("Share.SetScoped myscoped", Show(Share.SetScoped("myscoped", first)), "true");
+	Check("Share.SetScoped replaces", Show(Share.SetScoped("myscoped", second)) + ", " + Show(object.ReferenceEquals(Share.Get("myscoped"), second)), "true, true");
 	EndBanner();
 
 	//

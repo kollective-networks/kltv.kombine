@@ -157,6 +157,18 @@ namespace Kltv.Kombine {
 			if (kombineScript != null) {
 				main.State.Environment = kombineScript.State.Environment.Clone();
 				main.State.SharedObjects = kombineScript.State.SharedObjects.Clone();
+				// A scoped object is copied for the child: what the child changes or replaces reaches its own
+				// children and never this script, and is gone with the child's state when it returns
+				main.State.ScopedObjects = new HashSet<string>(kombineScript.State.ScopedObjects, StringComparer.Ordinal);
+				foreach (string name in main.State.ScopedObjects) {
+					if (!main.State.SharedObjects.TryGetValue(name, out object? shared) || shared is not ICloneable cloneable)
+						continue;
+					try {
+						main.State.SharedObjects[name] = cloneable.Clone();
+					} catch (Exception e) {
+						Msg.PrintWarningMod("The scoped object " + name + " could not be copied for " + script + ", which shares the parent's: " + e.Message, ".main");
+					}
+				}
 			}
 			// If its not the first script (is a nested one) add indentation
 			if (kombineScript != null)

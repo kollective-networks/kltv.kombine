@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Features
+
+- Clang extension: `ClangOptions.WholeLibraries`, static archives linked whole, so the objects nothing references (the ones that only register themselves) are kept. Each is found in `LibraryDirs` or by its path, and is an input of the link: an archive made again links again, where switches such as `-Wl,--whole-archive` in `SwitchesLD` were never inputs. The switch follows the target of the driver (`--whole-archive` for ELF and MinGW, `/WHOLEARCHIVE` for MSVC, `-force_load` for Apple). An empty list changes nothing in the command of a link. See doc/extensions/clang.md
+
+### Bugfixes
+
+- Clang extension: the defaults of `SetAsDefault()` are a stack, one level per script. A child script receives its own copy of its parent's defaults; what it sets or changes reaches the child scripts it starts and never its parent, and is gone when it returns, whether it succeeded, failed or aborted. Before, a child's `SetAsDefault()` was ignored once a parent had set the defaults, so a project built inside another one had to lend its own to the parent's object and give them back by hand, and a failure in between left them in the parent. Those workarounds still work and can be removed. The compile database and `Clang.Status` stay one for the run. See doc/extensions/clang.md
+- `Share.SetScoped`: shares an object (`ICloneable`) scoped to the script and its children, replacing the one the script had; every child script receives its own copy when it starts. See doc/api.md, Share
+
 ## [1.7.24438319]
 
 ### Breaking changes

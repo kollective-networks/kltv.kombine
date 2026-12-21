@@ -112,6 +112,28 @@ namespace Kltv.Kombine.Api {
 		}
 
 		/// <summary>
+		/// Shares an object scoped to this script and its children, replacing the one shared under the
+		/// name, if any, in this script. Every child script started afterwards receives its own copy
+		/// (ICloneable.Clone), taken when it starts: what a child changes or replaces reaches its own
+		/// children and never this script, and is gone when the child returns, however it returns. The
+		/// objects shared with Set are not copied; they stay one for the run.
+		/// </summary>
+		/// <param name="name">Name for the object to be shared.</param>
+		/// <param name="obj">The object, which must implement ICloneable.</param>
+		/// <param name="ExitIfError">If the script should exit if the call fails. Default false</param>
+		/// <returns>True if the object is shared. False if no script is running or the object is not ICloneable (see LastError).</returns>
+		public static bool SetScoped(string name, object obj, bool ExitIfError = false) {
+			LastError = ApiError.None;
+			if (KombineMain.CurrentRunningScript == null)
+				return Fail(ErrorCode.InvalidArgument, "No script running, the object cannot be shared", name, ".share", ExitIfError);
+			if (obj is not ICloneable)
+				return Fail(ErrorCode.InvalidArgument, "A scoped object must implement ICloneable", name, ".share", ExitIfError);
+			KombineMain.CurrentRunningScript.State.SharedObjects[name] = obj;
+			KombineMain.CurrentRunningScript.State.ScopedObjects.Add(name);
+			return true;
+		}
+
+		/// <summary>
 		/// Get an object from the shared pool
 		/// </summary>
 		/// <param name="name">Name of the object to be fetched.</param>
@@ -144,7 +166,7 @@ namespace Kltv.Kombine.Api {
 			}
 			Msg.PrintMod("Dumping shared objects",".share",Msg.LogLevels.Verbose);
 			foreach (KeyValuePair<string, object> entry in KombineMain.CurrentRunningScript.State.SharedObjects) {
-				Msg.PrintMod("Object: "+entry.Key+" = "+entry.Value.GetType().ToString(),".share",Msg.LogLevels.Verbose);
+				Msg.PrintMod("Object: "+entry.Key+" = "+entry.Value.GetType().ToString()+(KombineMain.CurrentRunningScript.State.ScopedObjects.Contains(entry.Key) ? " (scoped)" : ""),".share",Msg.LogLevels.Verbose);
 			}
 		}
 

@@ -15,7 +15,8 @@
 	OpenCompileCommands, plus Version, VersionCheck and ToolVersion for the tools. Each verb takes its
 	arguments and reads its configuration from the ClangOptions of the instance (clang.Options); the
 	options set as default with SetAsDefault() are copied into every new instance, in this script and
-	in its child scripts, whichever copy of the extension set them. No variants of a verb exist: the
+	in its child scripts, whichever copy of the extension set them; they are a stack: every child
+	script receives its own copy, so what it sets reaches its children and never its parent. No variants of a verb exist: the
 	output mode and the options decide.
 
 	Results. Compile, Librarian and Linker return the ToolResult of the tools as they always did
@@ -27,7 +28,8 @@
 	diagnostics and their counts), LastFormat (the files formatted and rejected). Clang.Status
 	accumulates the counters of the whole run, child scripts included: the extension is a module
 	("#pragma kombine module"), loaded once per run and shared by every script that loads it, so the
-	status is one for the run and the options set as default are the very object a child copies; the
+	status and the compile database are one for the run and the options set as default are of one
+	type in every script, so a child receives a copy of its parent's; the
 	script prints or writes its own summary from those results, the extension writes no report of
 	its own.
 
@@ -52,7 +54,7 @@
 	once per verb call whatever the number of units that include it. The one edit that passes unseen
 	is one that keeps both the date and the size of the file. The record of an object is a small file
 	next to it (<object>.kdep). The archive and the link follow the same rule with their objects, the
-	libraries found in the library paths and their command line; their record lives in the folder of
+	libraries found in the library paths (the archives linked whole included) and their command line; their record lives in the folder of
 	their first object, named after the output, so the output folder holds nothing but what is shipped.
 
 	Minimum version. The file declares "#pragma kombine requires 1.6": it needs the output fragments,
@@ -187,6 +189,8 @@ public class LinkResult {
 	public KList Objects { get; internal set; } = new KList();
 	/// <summary>True for a shared library (Linker with SharedLibrary).</summary>
 	public bool Shared { get; internal set; } = false;
+	/// <summary>The archives Linker linked whole (ClangOptions.WholeLibraries), as files found.</summary>
+	public KList WholeLibraries { get; internal set; } = new KList();
 	/// <summary>Warning lines the tool printed.</summary>
 	public int Warnings { get; internal set; } = 0;
 	/// <summary>Error lines the tool printed.</summary>
@@ -292,9 +296,10 @@ public class Clang {
 	/// <summary>
 	/// The configuration of an instance, shared through SetAsDefault(): every new Clang instance, in
 	/// this script or in a child script, starts with a copy of the options set as default. Every
-	/// default corresponds to what the previous extension did.
+	/// default corresponds to what the previous extension did. Clone gives a copy, as CopyFrom makes
+	/// it: the engine copies the defaults so for every child script.
 	/// </summary>
-	public class ClangOptions {
+	public class ClangOptions : ICloneable {
 
 		/// <summary>
 		/// Selects the artifact extensions of the platform and the concurrency of the machine.
@@ -322,12 +327,36 @@ public class Clang {
 		}
 
 		/// <summary>
-		/// Stores these options in the Share registry as the defaults every new Clang instance copies,
-		/// in this script and in its child scripts. The first call of the run sets them; a later call
-		/// does not replace them (the registry keeps the first object under a name).
+		/// Stores these options as the defaults every new Clang instance copies, in this script and in
+		/// its child scripts, replacing the defaults this script had (its own, or the copy of its parent's
+		/// it received). The defaults are a stack: every child script receives its own copy when it
+		/// starts, so what a child sets or changes reaches its own children and never its parent, and is
+		/// gone when the child returns, whether it succeeded, failed or aborted. This object itself is
+		/// stored: a change made to it afterwards reaches the child scripts started after the change. An
+		/// engine older than Share.SetScoped keeps the previous behavior: the first call of the run sets
+		/// the defaults, shared by every script.
 		/// </summary>
 		public void SetAsDefault() {
-			Share.Set(SharedName, this);
+			if (SetScoped != null)
+				SetScoped.Invoke(null, new object[] { SharedName, this, false });
+			else
+				Share.Set(SharedName, this);
+		}
+
+		/// <summary>
+		/// Share.SetScoped of the engine, or null when the engine predates it: the minimum version of the
+		/// file is checked by major and minor only, so the method is looked for.
+		/// </summary>
+		private static readonly System.Reflection.MethodInfo? SetScoped = typeof(Share).GetMethod("SetScoped", new[] { typeof(string), typeof(object), typeof(bool) });
+
+		/// <summary>
+		/// A copy of these options: a new options object with every property copied as CopyFrom copies it,
+		/// the lists as new lists. The engine takes one for every child script when these are the defaults.
+		/// </summary>
+		public object Clone() {
+			ClangOptions copy = new ClangOptions();
+			copy.CopyFrom(this);
+			return copy;
 		}
 
 		/// <summary>The C compiler. Default "clang"; "gcc" takes the same command lines.</summary>
@@ -388,6 +417,18 @@ public class Clang {
 
 		/// <summary>Libraries of the link: a name is passed as -lname, a full path as it is.</summary>
 		public KList Libraries { get; set; } = new KList();
+
+		/// <summary>
+		/// Static archives linked whole: every object of them goes into the output, not only the ones that
+		/// resolve a symbol, which keeps the objects that only register themselves (static constructors,
+		/// linker sets, module tables). A name is searched in LibraryDirs as libname.a, name.lib, name.a or
+		/// libname.lib; a value with a directory (a full or relative path) is taken as the file. Each must
+		/// exist (NotFound otherwise) and is an input of the link: a rebuilt archive links again. The switch
+		/// follows the target of the driver: --whole-archive for ELF and MinGW, /WHOLEARCHIVE for MSVC,
+		/// -force_load for Apple. They go after the objects and before Libraries; a library in both lists is
+		/// linked whole only. Default empty.
+		/// </summary>
+		public KList WholeLibraries { get; set; } = new KList();
 
 		/// <summary>Switches of the link.</summary>
 		public KList SwitchesLD { get; set; } = new KList();
@@ -452,9 +493,11 @@ public class Clang {
 		/// <summary>The name the options are shared under.</summary>
 		internal const string SharedName = "ClangOptions";
 
-		/// <summary>The defaults shared by SetAsDefault(), or null when none were: an options object of this
-		/// extension or of another copy of it, which a script that builds this one as a part of itself loaded
-		/// from a file of its own. Read it with CopyFrom.</summary>
+		/// <summary>The defaults of this script, set by SetAsDefault() here or received as a copy of its
+		/// parent's, or null when none were set: an options object of this extension or of another copy of
+		/// it, which a script that builds this one as a part of itself loaded from a file of its own. Read it
+		/// with CopyFrom; a change made to it reaches this script's later instances and its child scripts,
+		/// never its parent.</summary>
 		public static object? SharedDefaults() => Share.Get(SharedName);
 
 		/// <summary>
@@ -468,8 +511,7 @@ public class Clang {
 
 		/// <summary>
 		/// Copies every property of this options object into another, which may come from another copy of
-		/// the extension, as CopyFrom reads one: what a build that runs inside another lends to the defaults
-		/// that build shared, and gives back once it is done.
+		/// the extension, as CopyFrom reads one.
 		/// </summary>
 		public void CopyInto(object target) => CopyProperties(this, target);
 
@@ -828,8 +870,12 @@ public class Clang {
 		foreach (KValue v in Options.Libraries)
 			if (v.IsEmpty())
 				return FailResult(ErrorCode.InvalidArgument, "empty library found", "Linker", abort);
+		foreach (KValue v in Options.WholeLibraries)
+			if (v.IsEmpty())
+				return FailResult(ErrorCode.InvalidArgument, "empty whole library found", "Linker", abort);
 		Listing("Library paths:", Options.LibraryDirs, VerboseLevel);
 		Listing("Libraries:", Options.Libraries, VerboseLevel);
+		Listing("Whole libraries:", Options.WholeLibraries, VerboseLevel);
 		Listing("Switches for linker:", Options.SwitchesLD, VerboseLevel);
 		List<string> inputs = new List<string>();
 		foreach (KValue o in objs) {
@@ -838,17 +884,31 @@ public class Clang {
 				return FailResult(ErrorCode.NotFound, "object file not found: " + o, "Linker", abort);
 			inputs.Add(f);
 		}
+		// The archives linked whole must exist: they are inputs and their switch names the file
+		List<string> wholes = new List<string>();
+		foreach (KValue w in Options.WholeLibraries) {
+			string? f = WholeLibraryFile(w);
+			if (f == null)
+				return FailResult(ErrorCode.NotFound, "whole library not found: " + w + " (ClangOptions.WholeLibraries)", "Linker", abort);
+			if (!wholes.Contains(f))
+				wholes.Add(f);
+		}
+		foreach (string f in wholes)
+			result.WholeLibraries.Add(f);
+		inputs.AddRange(wholes);
 		// The libraries of the options that exist as files are inputs: a rebuilt library links again
 		inputs.AddRange(LibraryFiles());
+		inputs = inputs.Distinct().ToList();
 		string outf = RealPath(output);
 		string libdirs = Join(Options.LibraryDirs.Select(v => "-L" + Q(v)));
-		string libs = Join(Options.Libraries.Select(v => Path.IsPathRooted(v) ? Q(v) : "-l" + (string)v));
+		string whole = WholeArchiveSwitches(wholes);
+		string libs = Join(OrdinaryLibraries().Select(v => Path.IsPathRooted(v) ? Q(v) : "-l" + (string)v));
 		string switches = Join(Options.SwitchesLD.Select(v => (string)v));
 		if (SharedLibrary)
 			switches = Join(new[] { switches, "-shared" });
 		// The recorded command is the one without the -v of ClangVerbose, which changes what the driver
 		// prints and not what it links; the -v goes on the line that runs
-		string recorded = Join(new[] { LinkerSwitch(), switches, Join(inputs.Take(objs.Count()).Select(i => Q(i))), libdirs, libs, "-o", Q(outf) });
+		string recorded = Join(new[] { LinkerSwitch(), switches, Join(inputs.Take(objs.Count()).Select(i => Q(i))), whole, libdirs, libs, "-o", Q(outf) });
 		string args = Options.ClangVerbose ? Join(new[] { recorded, "-v" }) : recorded;
 		string command = Options.CXX + " " + recorded;
 		string label = Options.TaskLabel.Length > 0 ? Options.TaskLabel : "Linking " + Path.GetFileName(outf);
@@ -1737,7 +1797,7 @@ public class Clang {
 	/// </summary>
 	private List<string> LibraryFiles() {
 		List<string> files = new List<string>();
-		foreach (KValue lib in Options.Libraries) {
+		foreach (KValue lib in OrdinaryLibraries()) {
 			string name = lib;
 			if (Path.IsPathRooted(name)) {
 				if (File.Exists(name))
@@ -1756,6 +1816,93 @@ public class Clang {
 			}
 		}
 		return files.Distinct().ToList();
+	}
+
+	/// <summary>
+	/// The libraries of the options that are not linked whole: a library listed in WholeLibraries too
+	/// is linked whole only.
+	/// </summary>
+	private List<KValue> OrdinaryLibraries() {
+		HashSet<string> whole = new HashSet<string>(Options.WholeLibraries.Select(v => (string)v), StringComparer.Ordinal);
+		return Options.Libraries.Where(v => !whole.Contains((string)v)).ToList();
+	}
+
+	/// <summary>
+	/// The file of an archive linked whole: a value with a directory is the file itself, a name is
+	/// searched in the library paths, in their order, as libname.a, name.lib, name.a and libname.lib.
+	/// Null when it does not exist.
+	/// </summary>
+	private string? WholeLibraryFile(KValue lib) {
+		string name = lib;
+		if (Path.IsPathRooted(name) || name.Contains('/') || name.Contains('\\')) {
+			string f = RealPath(lib);
+			return File.Exists(f) ? Path.GetFullPath(f) : null;
+		}
+		string[] candidates = { "lib" + name + ".a", name + ".lib", name + ".a", "lib" + name + ".lib" };
+		foreach (KValue dir in Options.LibraryDirs) {
+			foreach (string c in candidates) {
+				string candidate = Path.Combine(RealPath(dir), c);
+				if (File.Exists(candidate))
+					return Path.GetFullPath(candidate);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The switches that link the archives whole, by the target of the driver: an MSVC target takes
+	/// /WHOLEARCHIVE:file per archive, an Apple target -force_load file per archive, any other (ELF,
+	/// MinGW) the archives between --whole-archive and --no-whole-archive. -Xlinker carries them, so a
+	/// comma in a path does not split it. Empty when there are none.
+	/// </summary>
+	private string WholeArchiveSwitches(List<string> files) {
+		if (files.Count == 0)
+			return string.Empty;
+		string triple = TargetTriple().ToLowerInvariant();
+		if (triple.Contains("msvc"))
+			return Join(files.Select(f => "-Xlinker " + Q("/WHOLEARCHIVE:" + f)));
+		if (triple.Contains("apple") || triple.Contains("darwin"))
+			return Join(files.Select(f => "-Xlinker -force_load -Xlinker " + Q(f)));
+		return Join(new[] { "-Wl,--whole-archive", Join(files.Select(f => Q(f))), "-Wl,--no-whole-archive" });
+	}
+
+	/// <summary>The target triples of the drivers, by driver, once per run.</summary>
+	private static readonly Dictionary<string, string> Triples = new Dictionary<string, string>();
+
+	/// <summary>
+	/// The target the link is for: the --target=x or -target x of SwitchesLD when there is one, the
+	/// answer of CXX -dumpmachine otherwise (asked once per run). When the driver does not answer, the
+	/// host decides: msvc on Windows, apple on macOS, gnu elsewhere.
+	/// </summary>
+	private string TargetTriple() {
+		string[] tokens = Join(Options.SwitchesLD.Select(v => (string)v)).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+		for (int i = 0; i < tokens.Length; i++) {
+			if (tokens[i].StartsWith("--target="))
+				return tokens[i].Substring(9);
+			if ((tokens[i] == "-target" || tokens[i] == "--target") && i + 1 < tokens.Length)
+				return tokens[i + 1];
+		}
+		lock (Triples) {
+			if (Triples.TryGetValue(Options.CXX, out string? known))
+				return known;
+		}
+		string triple = string.Empty;
+		try {
+			Tool t = new Tool("clang");
+			t.Timeout = 20000;
+			ToolResult r = t.CommandSync(Options.CXX, "-dumpmachine");
+			if (r.ExitCode == 0)
+				triple = (Lines(r.Stdout).FirstOrDefault() ?? string.Empty).Trim();
+		} catch (Exception ex) {
+			Msg.Print("clang: " + Options.CXX + " -dumpmachine failed (" + ex.Message + ")", Msg.LogLevels.Verbose);
+		}
+		if (triple.Length == 0)
+			triple = Host.IsWindows() ? "unknown-pc-windows-msvc" : Host.IsMacOS() ? "unknown-apple-darwin" : "unknown-linux-gnu";
+		Msg.Print("clang: link target " + triple, Msg.LogLevels.Verbose);
+		lock (Triples) {
+			Triples[Options.CXX] = triple;
+		}
+		return triple;
 	}
 
 	/// <summary>The tools found, by name, once per run.</summary>

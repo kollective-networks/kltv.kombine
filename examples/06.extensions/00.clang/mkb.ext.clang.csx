@@ -595,6 +595,33 @@ void TestNothingLeftBehind(){
 	clang.Librarian(Objects("a.c", "b.cpp"), Archive());
 	System.Threading.Thread.Sleep(20);
 	Check("library by path made again: linked", clang.Linker(Objects("main1.cpp"), byPath).Status + ", " + (File.GetLastWriteTimeUtc(byPath) > before ? "relinked" : "not relinked"), "Success, relinked");
+	// Archives linked whole: an object nothing references, which only registers itself, is kept; the
+	// archive is an input of the link, so the executable follows it when it is made again
+	File.WriteAllText(Path.Combine(Src, "reg.cpp"), "extern int registered;\nstatic int hook = (registered = 7);\n");
+	File.WriteAllText(Path.Combine(Src, "regmain.cpp"), "int registered = 0;\nint main() { return registered; }\n");
+	clang.Compile(Sources("reg.cpp", "regmain.cpp"), Objects("reg.cpp", "regmain.cpp"));
+	string regLib = Path.Combine(Lib, "reg" + LibExt).Replace('\\', '/');
+	clang.Librarian(Objects("reg.cpp"), regLib);
+	clang.Options.LibraryDirs = new KList { Lib };
+	clang.Options.Libraries = new KList { "reg" };
+	string regPlain = Path.Combine(Bin, "regplain" + BinExt).Replace('\\', '/');
+	string regWhole = Path.Combine(Bin, "regwhole" + BinExt).Replace('\\', '/');
+	Check("archive linked as a library: object dropped", clang.Linker(Objects("regmain.cpp"), regPlain).Status + ", exit " + ExitCode(regPlain), "Success, exit 0");
+	clang.Options.Libraries = new KList();
+	clang.Options.WholeLibraries = new KList { "reg" };
+	Check("archive linked whole: object kept", clang.Linker(Objects("regmain.cpp"), regWhole).Status + ", exit " + ExitCode(regWhole) + ", " + clang.LastLinker!.WholeLibraries.Count() + " whole", "Success, exit 7, 1 whole");
+	Check("archive linked whole: up to date", clang.Linker(Objects("regmain.cpp"), regWhole).Status.ToString(), "NoChanges");
+	Edit(Path.Combine(Src, "reg.cpp"), "7", "9");
+	clang.Compile(Sources("reg.cpp"), Objects("reg.cpp"));
+	clang.Librarian(Objects("reg.cpp"), regLib);
+	Check("whole archive made again: linked", clang.Linker(Objects("regmain.cpp"), regWhole).Status + ", exit " + ExitCode(regWhole), "Success, exit 9");
+	clang.Options.Libraries = new KList { "reg" };
+	Check("in both lists: linked whole only", clang.Linker(Objects("regmain.cpp"), regWhole).Status.ToString(), "NoChanges");
+	clang.Options.Libraries = new KList();
+	clang.Options.WholeLibraries = new KList { "nosuchlib" };
+	r = clang.Linker(Objects("regmain.cpp"), regWhole);
+	Check("whole archive missing", r.Status + ", " + clang.LastError.Code + ", " + (clang.LastError.Message.Contains("ClangOptions.WholeLibraries") ? "names the option" : clang.LastError.Message), "Failed, NotFound, names the option");
+	clang.Options.WholeLibraries = new KList();
 	// Resources, on Windows
 	if (Host.IsWindows()){
 		KList rc = new KList { Path.Combine(Res, "app.rc").Replace('\\', '/') };
@@ -668,7 +695,34 @@ void TestChildScript(){
 	Check("child took the output mode and the reporter", recorder.Started > 0 ? "progress line rendered by the child" : "no line", "progress line rendered by the child");
 	Check("child added to the status", (Clang.Status.Queued - queuedBefore) + " queued, " + (Clang.Status.Completed - completedBefore) + " completed", "3 queued, 3 completed");
 	Check("child appended to the compile database", Show(File.ReadAllText(Path.Combine(Sandbox, "compile_commands.json")).Contains("main2.c")), "true");
+	// The defaults are a stack: every child receives its own copy, what it sets reaches its children
+	// and never the parent, whether it succeeds or fails
+	if (typeof(Share).GetMethod("SetScoped") == null){
+		Skip("defaults as a stack", "the engine predates Share.SetScoped");
+		EndBanner();
+		return;
+	}
+	int layered = Kombine(Path.Combine(Sandbox, "child.csx"), "layer", null, false);
+	Check("child layers its own defaults", layered + ", child [" + Share.Registry("stack", "child") + "]", "0, child [FROM_PARENT=1,FROM_CHILD=1]");
+	Check("its child inherits them", (string)Share.Registry("stack", "grandchild"), "FROM_PARENT=1,FROM_CHILD=1");
+	Check("parent keeps its own", DefinesOf(new Clang()), "FROM_PARENT=1");
+	Kombine(Path.Combine(Sandbox, "child.csx"), "mutate", null, false);
+	Check("child changing its copy in place", DefinesOf(new Clang()) + ", object " + (defaults.Defines.Count() == 1 ? "untouched" : "changed"), "FROM_PARENT=1, object untouched");
+	int failedChild = Kombine(Path.Combine(Sandbox, "child.csx"), "fail", null, false);
+	Check("child failing after setting its own", (failedChild != 0 ? "failed" : "succeeded") + ", " + DefinesOf(new Clang()), "failed, FROM_PARENT=1");
+	Clang.ClangOptions second = new Clang().Options;
+	second.Defines.Add("SECOND=1");
+	second.SetAsDefault();
+	Check("a second call in a script replaces", DefinesOf(new Clang()), "FROM_PARENT=1,SECOND=1");
+	defaults.SetAsDefault();
 	EndBanner();
+}
+
+/// <summary>
+/// The defines of an instance, joined by commas.
+/// </summary>
+string DefinesOf(Clang clang){
+	return string.Join(",", clang.Options.Defines.Select(d => (string)d));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -742,7 +796,9 @@ double RunSleepers(string exe, string lockFile, uint limit, out ToolResult resul
 
 /// <summary>
 /// Writes the child script of the sandbox: "abort" compiles the error unit with the abort in
-/// effect, "compile" compiles three units with the defaults of the parent.
+/// effect, "compile" compiles three units with the defaults of the parent; "layer" adds a define
+/// to its defaults and runs itself again with "report", which registers what its child sees;
+/// "mutate" changes its copy of the defaults in place; "fail" sets its own and aborts.
 /// </summary>
 void WriteChildScript(){
 	string script = string.Join("\n", new[] {
@@ -759,6 +815,34 @@ void WriteChildScript(){
 		"	clang.OpenCompileCommands(\"compile_commands.json\");",
 		"	ToolResult r = clang.Compile(new KList { \"src/a.c\", \"src/c.c\", \"src/main2.c\" }, new KList { \"obj/child_a" + ObjExt + "\", \"obj/child_c" + ObjExt + "\", \"obj/child_main2" + ObjExt + "\" }, false, true);",
 		"	return r.Status == ToolStatus.Failed ? 1 : 0;",
+		"}",
+		"string Defines(){",
+		"	string s = \"\";",
+		"	foreach (KValue d in new Clang().Options.Defines)",
+		"		s += (s.Length > 0 ? \",\" : \"\") + (string)d;",
+		"	return s;",
+		"}",
+		"int layer(string[] args){",
+		"	Clang clang = new Clang();",
+		"	clang.Options.Defines.Add(\"FROM_CHILD=1\");",
+		"	clang.Options.SetAsDefault();",
+		"	Share.Register(\"stack\", \"child\", Defines());",
+		"	return Kombine(\"child.csx\", \"report\", null, false);",
+		"}",
+		"int report(string[] args){",
+		"	Share.Register(\"stack\", \"grandchild\", Defines());",
+		"	return 0;",
+		"}",
+		"int mutate(string[] args){",
+		"	((Clang.ClangOptions)Clang.ClangOptions.SharedDefaults()!).Defines.Add(\"MUTATED=1\");",
+		"	return 0;",
+		"}",
+		"int fail(string[] args){",
+		"	Clang clang = new Clang();",
+		"	clang.Options.Defines.Add(\"FAILED_CHILD=1\");",
+		"	clang.Options.SetAsDefault();",
+		"	Msg.PrintAndAbort(\"the child fails after setting its own defaults\");",
+		"	return 0;",
 		"}",
 		""
 	});
@@ -893,6 +977,19 @@ void Nuke(string path){
 
 string Show(bool value){
 	return value ? "true" : "false";
+}
+
+/// <summary>
+/// Runs a program and returns its exit code, -1 when it could not run.
+/// </summary>
+int ExitCode(string program){
+	try {
+		using System.Diagnostics.Process p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program) { UseShellExecute = false })!;
+		p.WaitForExit();
+		return p.ExitCode;
+	} catch {
+		return -1;
+	}
 }
 
 void Banner(string title){

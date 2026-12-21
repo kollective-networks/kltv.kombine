@@ -690,7 +690,11 @@ Failures are reported in the return value and in `Share.LastError` (see
 
 The **registry** stores string values grouped by name and key, and is shared across all
 scripts in the run regardless of their relationship. The **shared object pool** stores
-object instances in the current script state.
+object instances in the current script state. A child script receives the pool of its parent
+when it starts, as its own: what it adds is gone when it returns. The objects shared with `Set`
+are the same instances in the parent and in the child; the objects shared with `SetScoped` are
+copied for the child (`ICloneable.Clone`), so they work as a stack: a child changes or replaces
+its copy for itself and its own children, and its parent never sees it.
 
 | Method | Description |
 | --- | --- |
@@ -698,6 +702,7 @@ object instances in the current script state.
 | `KValue Registry(KValue name, KValue key, bool ExitIfError = false)` | Fetches a value from the registry, or empty if not found. |
 | `void DumpRegistry()` | Dumps the registry contents (verbose log) for debugging. |
 | `bool Set(string name, object obj, bool ExitIfError = false)` | Shares an object under the given name. Returns false if it was already shared. |
+| `bool SetScoped(string name, object obj, bool ExitIfError = false)` | Shares an object scoped to this script and its children, replacing the one this script had under the name. The object must implement `ICloneable` (`InvalidArgument` otherwise); every child script started afterwards receives its own copy. |
 | `object? Get(string name, bool ExitIfError = false)` | Fetches a shared object, or null if it does not exist. Combine with `Cast<T>()` to recover the type. |
 | `void DumpObjects(bool ExitIfError = false)` | Dumps the shared object pool (verbose log) for debugging. |
 

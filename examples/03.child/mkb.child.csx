@@ -47,7 +47,7 @@ int test(string[] args){
 	//
 	// Values and objects to be shared with the children
 	//
-	Banner("[1/5] Export a value and share an object");
+	Banner("[1/6] Export a value and share an object");
 	// Exported values go to the script environment, inherited by the children (and by executed tools)
 	KValue myvar = "my value";
 	myvar.Export("myvar");
@@ -72,7 +72,7 @@ int test(string[] args){
 	// First child: imports the value and the object, exports a value for its own child, runs it
 	// and registers a run wide value. Its output is indented below.
 	//
-	Banner("[2/5] Child script child01 (runs its own child subchild01)");
+	Banner("[2/6] Child script child01 (runs its own child subchild01)");
 	int code = Kombine("child01/child01.csx", "test", args, false);
 	Check("child01 returned", code.ToString(), "0");
 	EndBanner();
@@ -80,7 +80,7 @@ int test(string[] args){
 	//
 	// What the parent sees once the child finished: registry values are run wide, exports are not
 	//
-	Banner("[3/5] Parent state after child01");
+	Banner("[3/6] Parent state after child01");
 	KValue regvalue = Share.Registry("myreg", "mykey");
 	Verify("Registry myreg/mykey", Tail(regvalue, 3), Unix(regvalue).TrimEnd('/').EndsWith("/child01/includes"), "a path ending in /child01/includes");
 	Check("Import another", Quote(KValue.Import("another", "not visible")), "\"not visible\"");
@@ -91,7 +91,7 @@ int test(string[] args){
 	// Second child: a sibling of the first one. It receives the parent exports and the registry,
 	// but not the values exported by its sibling.
 	//
-	Banner("[4/5] Child script child02 (sibling of child01)");
+	Banner("[4/6] Child script child02 (sibling of child01)");
 	code = Kombine("child02/child02.csx", "test", args, false);
 	Check("child02 returned", code.ToString(), "0");
 	EndBanner();
@@ -100,11 +100,48 @@ int test(string[] args){
 	// Tools: direct execution and through the system shell. The tool itself is used in silent mode,
 	// so the checks do not depend on any other program being installed.
 	//
-	Banner("[5/5] Tool execution");
+	Banner("[5/6] Tool execution");
 	string mkb = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
 	Check("Exec kversion", Exec(mkb, new string[] { "-ko:silent", "kversion" }).ToString(), "0");
 	Check("Exec missing script", Exec(mkb, new string[] { "-ko:silent", "-kfile:missing.csx", "any" }).ToString(), "1");
 	Check("Shell kversion", Shell(mkb, "-ko:silent kversion").ToString(), "0");
+	EndBanner();
+
+	//
+	// A child that does not compile. With the default Kombine() the caller aborts, and the compiler
+	// errors are printed under the abort line at normal level, not only the first line of the reason.
+	// With exitonerror false nothing is printed: the caller reads the reason in Engine.LastError.
+	//
+	Banner("[6/6] A child that does not compile");
+	string sandbox = CurrentWorkingFolder + "/.tmp.child";
+	System.IO.Directory.CreateDirectory(sandbox);
+	string broken = sandbox + "/broken.csx";
+	System.IO.File.WriteAllText(broken, "int broken(string[] args){\n\treturn undefined_symbol;\n}\n");
+	System.Collections.Generic.List<string> printed = new System.Collections.Generic.List<string>();
+	Msg.OnMessage = (level, kind, module, message, indent) => {
+		if (level == Msg.LogLevels.Normal && kind == Msg.MessageKind.Error)
+			printed.Add(message);
+	};
+	bool aborted = false;
+	try {
+		Kombine(broken, "broken", null);
+	} catch (Exception) {
+		aborted = true;
+	}
+	Msg.OnMessage = null;
+	string all = string.Join("\n", printed);
+	Check("default Kombine() aborts the caller", Show(aborted), "true");
+	Check("abort line names the child", Show(all.Contains("Script execution returned error") && all.Contains("broken.csx")), "true");
+	Check("compiler error printed", Show(all.Contains("CS0103")), "true");
+	printed.Clear();
+	Msg.OnMessage = (level, kind, module, message, indent) => {
+		if (level == Msg.LogLevels.Normal && kind == Msg.MessageKind.Error)
+			printed.Add(message);
+	};
+	code = Kombine(broken, "broken", null, false);
+	Msg.OnMessage = null;
+	Check("exitonerror false: code, printed, reason", code + ", " + printed.Count + ", " + Show(Engine.LastError.Message.Contains("CS0103")), "1, 0, true");
+	System.IO.Directory.Delete(sandbox, true);
 	EndBanner();
 
 	int failedChecks = Summary();

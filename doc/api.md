@@ -179,7 +179,7 @@ them without any class prefix.
 | `KList Glob(string pattern)` | Resolves a glob pattern to a list of files, using the current working directory as base path. |
 | `KList Glob(string folder, string pattern)` | Resolves a glob pattern using the given folder as base path. |
 | `KValue RealPath(KValue path)` | Returns the absolute path for the given path, converted to the underlying OS conventions. Empty on error. |
-| `int Kombine(string script, string action, string[]? args = null, bool exitonerror = true, bool changedir = true, bool search = true)` | Executes a child Kombine script **in the same process** and returns its exit code. If `search` is true the script is looked up through the resolution paths; if `changedir` is true the working directory is switched to the script folder while it runs; if `exitonerror` is true a non-zero result aborts the calling script. When the child cannot run at all (not found, unresolved references, compile error, missing action) it returns 1 without printing anything and `Engine.LastError` holds the reason (see [Engine settings](#engine-settings-engine)); a child that aborted with `Msg.PrintAndAbort` returns 1 with "Script aborted execution: " and its message there. |
+| `int Kombine(string script, string action, string[]? args = null, bool exitonerror = true, bool changedir = true, bool search = true)` | Executes a child Kombine script **in the same process** and returns its exit code. If `search` is true the script is looked up through the resolution paths; if `changedir` is true the working directory is switched to the script folder while it runs; if `exitonerror` is true a non-zero result aborts the calling script, printing the child's whole reason (the compiler errors, the references not resolved) under the abort line. When the child cannot run at all (not found, unresolved references, compile error, missing action) it returns 1 without printing anything and `Engine.LastError` holds the reason (see [Engine settings](#engine-settings-engine)); a child that aborted with `Msg.PrintAndAbort` returns 1 with "Script aborted execution: " and its message there. |
 | `int Exec(string command, string[]? args = null, bool showoutput = false)` | Executes a command line tool and returns its exit code. Arguments containing spaces are quoted automatically. `showoutput` echoes the tool output to the console. |
 | `int Exec(string command, string? args = null, bool showoutput = false)` | Same as above taking the arguments as a single string. |
 | `int Shell(string command, string[]? args = null)` | Executes a command through the system shell and returns its exit code. |
@@ -328,7 +328,9 @@ Engine.ForwardSearch = previous;
 
 A child that fails before its action runs (not found, unresolved references, compile error,
 missing action) returns 1 without printing anything: the reason is in `Engine.LastError`, so
-the calling script owns the message.
+the calling script owns the message. With `exitonerror` true (the default) `Kombine()` prints it
+for the caller as it aborts: the first line of the reason on the abort line, the rest (the
+compiler errors with their file and line) under it. With `exitonerror` false nothing is printed:
 
 ```csharp
 if (Kombine("tools/pack.csx", "pack", args, false) != 0 && Engine.LastError.IsError)

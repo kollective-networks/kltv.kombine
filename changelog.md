@@ -7,6 +7,7 @@
 ### Bugfixes
 
 - Clang extension: the defaults of `SetAsDefault()` are a stack, one level per script. A child script receives its own copy of its parent's defaults; what it sets or changes reaches the child scripts it starts and never its parent, and is gone when it returns, whether it succeeded, failed or aborted. Before, a child's `SetAsDefault()` was ignored once a parent had set the defaults, so a project built inside another one had to lend its own to the parent's object and give them back by hand, and a failure in between left them in the parent. Those workarounds still work and can be removed. The compile database and `Clang.Status` stay one for the run. See doc/extensions/clang.md
+- `Kombine()`: when a child fails and the caller aborts (`exitonerror`, the default), the child's whole reason is printed under the abort line. Only its first line was, so a child that did not compile showed "Errors found compiling the script: X" without the compiler errors, and unresolved references or versions required lost their details; they were only in `Engine.LastError` and at verbose level. With `exitonerror` false nothing changes: the caller reads `Engine.LastError`. See doc/api.md
 - `Share.SetScoped`: shares an object (`ICloneable`) scoped to the script and its children, replacing the one the script had; every child script receives its own copy when it starts. See doc/api.md, Share
 
 ## [1.7.24438319]

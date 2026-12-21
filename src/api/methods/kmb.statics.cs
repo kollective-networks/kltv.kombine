@@ -109,10 +109,21 @@ namespace Kltv.Kombine.Api {
 				if (retCode != 0) {
 					// The reason must be visible at any log level; a child that aborted already printed its
 					// own reason, so only the fact is repeated here (Engine.LastError keeps the full text)
-					string reason = Engine.LastError.IsError ? " (" + Engine.LastError.Message.Split('\n')[0] + ")" : string.Empty;
-					if (Engine.LastError.IsError && Engine.LastError.Message.StartsWith("Script aborted execution"))
-						reason = " (aborted)";
-					Msg.PrintAndAbortMod("Script execution returned error: " + script + " exitcode:" + retCode + reason, ".statics.kombine");
+					string[] lines = Engine.LastError.IsError ? Engine.LastError.Message.Split('\n').Select(l => l.TrimEnd('\r')).ToArray() : Array.Empty<string>();
+					bool aborted = lines.Length > 0 && lines[0].StartsWith("Script aborted execution");
+					string reason = aborted ? " (aborted)" : lines.Length > 0 ? " (" + lines[0] + ")" : string.Empty;
+					string header = "Script execution returned error: " + script + " exitcode:" + retCode + reason;
+					// The rest of the reason (the compiler errors, the references not resolved, the versions
+					// required) was printed by the child at verbose level only: it goes under the header
+					if (!aborted && lines.Length > 1) {
+						Msg.PrintErrorMod(header, ".statics.kombine");
+						Msg.BeginIndent();
+						for (int i = 1; i < lines.Length; i++)
+							Msg.PrintError(lines[i]);
+						Msg.EndIndent();
+						throw new ScriptAbortException(header);
+					}
+					Msg.PrintAndAbortMod(header, ".statics.kombine");
 					return retCode;
 				}
 			}

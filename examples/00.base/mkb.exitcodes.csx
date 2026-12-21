@@ -34,37 +34,27 @@ int test(string[] args){
 	const int ExitCodeSuccess = 0;
 	const int ExitCodeFailure = 1;
 	string mkbBinary = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
-	string tempFolder = CurrentWorkingFolder + "/.tmp.exitcodes";
-
-	// Fresh sandbox with the helper scripts used by the cases
-	if (Folders.Exists(tempFolder))
-		Folders.Delete(tempFolder, true);
-	Folders.Create(tempFolder);
-	Files.WriteTextFile(tempFolder + "/pass.csx",       "int pass(string[] args){ Msg.Print(\"pass\"); return 0; }");
-	Files.WriteTextFile(tempFolder + "/ret7.csx",       "int ret7(string[] args){ return 7; }");
-	Files.WriteTextFile(tempFolder + "/abort.csx",      "int abort(string[] args){ Msg.PrintAndAbort(\"forced abort\"); return 0; }");
-	Files.WriteTextFile(tempFolder + "/throw.csx",      "int thrower(string[] args){ throw new Exception(\"forced throw\"); }");
-	Files.WriteTextFile(tempFolder + "/voidreturn.csx", "void voidret(string[] args){ Msg.Print(\"void return\"); }");
-	Files.WriteTextFile(tempFolder + "/noaction.csx",   "int someaction(string[] args){ return 0; }");
+	// The helper scripts used by the cases
+	string scriptsFolder = CurrentScriptFolder + "/exitcodes";
 
 	// Name, tool arguments and expected exit code of every contract
 	var cases = new List<(string Name, string[] Args, int Expected)> {
-		("Successful script returns success",                       new[] { "-kfile:" + tempFolder + "/pass.csx", "pass" },              ExitCodeSuccess),
-		("Explicit return value is preserved",                      new[] { "-kfile:" + tempFolder + "/ret7.csx", "ret7" },              7),
-		("PrintAndAbort normalizes to generic failure",             new[] { "-kfile:" + tempFolder + "/abort.csx", "abort" },            ExitCodeFailure),
-		("Unhandled script exception normalizes to generic failure", new[] { "-kfile:" + tempFolder + "/throw.csx", "thrower" },          ExitCodeFailure),
-		("Invalid action return type normalizes to generic failure", new[] { "-kfile:" + tempFolder + "/voidreturn.csx", "voidret" },     ExitCodeFailure),
+		("Successful script returns success",                       new[] { "-kfile:" + scriptsFolder + "/pass.csx", "pass" },              ExitCodeSuccess),
+		("Explicit return value is preserved",                      new[] { "-kfile:" + scriptsFolder + "/ret7.csx", "ret7" },              7),
+		("PrintAndAbort normalizes to generic failure",             new[] { "-kfile:" + scriptsFolder + "/abort.csx", "abort" },            ExitCodeFailure),
+		("Unhandled script exception normalizes to generic failure", new[] { "-kfile:" + scriptsFolder + "/throw.csx", "thrower" },          ExitCodeFailure),
+		("Invalid action return type normalizes to generic failure", new[] { "-kfile:" + scriptsFolder + "/voidreturn.csx", "voidret" },     ExitCodeFailure),
 		("kconfig returns failure while unimplemented",             new[] { "kconfig" },                                                 ExitCodeFailure),
 		("kcache help returns success",                             new[] { "kcache", "help" },                                          ExitCodeSuccess),
 		("kcache without subcommand returns failure",               new[] { "kcache" },                                                  ExitCodeFailure),
 		("kcache unknown subcommand returns failure",               new[] { "kcache", "invalid" },                                       ExitCodeFailure),
-		("No action defaults to help success",                      new[] { "-kfile:" + tempFolder + "/noaction.csx" },                  ExitCodeSuccess),
-		("Unknown action returns failure",                          new[] { "-kfile:" + tempFolder + "/noaction.csx", "doesnotexist" },  ExitCodeFailure),
-		("Missing script file returns failure",                     new[] { "-kfile:" + tempFolder + "/missing.csx", "any" },            ExitCodeFailure),
+		("No action defaults to help success",                      new[] { "-kfile:" + scriptsFolder + "/noaction.csx" },                  ExitCodeSuccess),
+		("Unknown action returns failure",                          new[] { "-kfile:" + scriptsFolder + "/noaction.csx", "doesnotexist" },  ExitCodeFailure),
+		("Missing script file returns failure",                     new[] { "-kfile:" + scriptsFolder + "/missing.csx", "any" },            ExitCodeFailure),
 	};
 
 	Msg.Print("Tool    : " + Path.GetFullPath(mkbBinary));
-	Msg.Print("Sandbox : " + Path.GetFullPath(tempFolder));
+	Msg.Print("Scripts : " + Path.GetFullPath(scriptsFolder));
 	Msg.RawPrint(Environment.NewLine);
 
 	int passed = 0;
@@ -79,7 +69,7 @@ int test(string[] args){
 		tool.CaptureOutput = false;
 		tool.ExpectedExitCode = c.Expected;
 		ToolResult result = tool.CommandSync(mkbBinary, c.Args, null);
-		Msg.Print("command  : mkb " + string.Join(" ", c.Args).Replace(tempFolder + "/", ""));
+		Msg.Print("command  : mkb " + string.Join(" ", c.Args).Replace(scriptsFolder + "/", ""));
 		Msg.PrintTask($"exitcode : {("expected " + c.Expected + ", got " + result.ExitCode),-24}");
 		if (result.ExitCode == c.Expected){
 			Msg.PrintTaskSuccess("OK");
@@ -93,8 +83,6 @@ int test(string[] args){
 		Msg.EndIndent();
 		Msg.RawPrint(Environment.NewLine);
 	}
-
-	Folders.Delete(tempFolder, true);
 
 	TestSummary(passed, failed, 0, "contracts verified");
 

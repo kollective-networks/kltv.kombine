@@ -291,17 +291,7 @@ void TestFailures(){
 		Check("generated once writable", Show(c.Generate(Inputs("a.bin"), Outputs("a.bin"))) + ", " + Counts(c), "true, 1 generated, 0 up to date, 0 failed");
 	}
 	// The abort, through a child script that returns 1 with the reason
-	File.WriteAllText(Path.Combine(Sandbox, "child.csx"), string.Join("\n", new[] {
-		"#load \"extensions/bin2cpp.csx\"",
-		"int abort(string[] args){",
-		"	Bin2cpp c = new Bin2cpp();",
-		"	c.Output = Bin2cpp.OutputMode.Silent;",
-		"	c.Generate(new KList { \"in/nope.bin\" }, new KList { \"gen/nope.cpp\" });",
-		"	return 0;",
-		"}",
-		""
-	}));
-	int code = Kombine(Path.Combine(Sandbox, "child.csx"), "abort", null, false);
+	int code = Kombine(CurrentScriptFolder + "/child/child.csx", "abort", null, false);
 	Check("abort through a child", code + ", " + (Engine.LastError.Message.Contains("NotFound") ? "reason kept" : Engine.LastError.Message), "1, reason kept");
 	EndBanner();
 }

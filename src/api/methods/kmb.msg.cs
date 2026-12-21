@@ -169,6 +169,47 @@ namespace Kltv.Kombine.Api
 		/// </summary>
 		public static int Indent { get { return cm_CurrentIndent; } }
 
+		/// <summary>
+		/// Whether a child script run with Kombine() or KombineCapture() starts one indentation level deeper
+		/// than its caller (true, the default). Set to false, a child prints at the depth its caller left with
+		/// BeginIndent, so the caller decides how deep the child's output starts, however many scripts are
+		/// in between. The value in force when the child is called applies to it; a child that changes it
+		/// changes it for itself and its own children, and its caller gets its own value back when it returns.
+		/// </summary>
+		public static bool IndentChildren { get; set; } = true;
+
+		/// <summary>
+		/// Spaces per indentation level, 4 by default. A negative value counts as 0. Like IndentChildren, a
+		/// child that changes it does so for itself and its own children only.
+		/// </summary>
+		public static int IndentWidth {
+			get { return cm_IndentWidth; }
+			set { cm_IndentWidth = Math.Max(0, value); }
+		}
+		private static int cm_IndentWidth = 4;
+
+		/// <summary>
+		/// The indentation as a child script run finds it: its depth and the two settings.
+		/// </summary>
+		internal readonly record struct IndentState(int Depth, bool Children, int Width);
+
+		/// <summary>
+		/// The indentation now, to give back with RestoreIndent when a child script returns.
+		/// </summary>
+		internal static IndentState SaveIndent() {
+			return new IndentState(cm_CurrentIndent, IndentChildren, cm_IndentWidth);
+		}
+
+		/// <summary>
+		/// Gives back the indentation saved, whatever the child left: a level it opened and did not close
+		/// (an abort, an exception, a missing EndIndent) or a setting it changed.
+		/// </summary>
+		internal static void RestoreIndent(IndentState state) {
+			cm_CurrentIndent = state.Depth;
+			IndentChildren = state.Children;
+			cm_IndentWidth = state.Width;
+		}
+
 		/// <summary>True while the handler runs on this thread, so its own messages do not come back to it.</summary>
 		[ThreadStatic]
 		private static bool inHandler;
@@ -398,10 +439,10 @@ namespace Kltv.Kombine.Api
 		}
 
 		/// <summary>
-		/// The spaces of an indentation depth.
+		/// The spaces of an indentation depth, IndentWidth per level.
 		/// </summary>
 		static private string Spaces(int depth) {
-			return depth > 0 ? new string(' ', depth * 4) : string.Empty;
+			return depth > 0 && cm_IndentWidth > 0 ? new string(' ', depth * cm_IndentWidth) : string.Empty;
 		}
 
 

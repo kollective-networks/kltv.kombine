@@ -9,7 +9,8 @@
 	level variables per run, its top level statements run once when it is first loaded. A loaded
 	file without the pragma is merged into the loading script, as always.
 
-	The example writes a sandbox of small modules and scripts and checks, in groups:
+	The example copies its small modules and scripts (modules/) into a sandbox, each with a stamp of
+	the run, and checks, in groups:
 
 	1. Compile once: two child scripts and their parent load the same module; the module is compiled
 	   once, its initializer runs once, a static set by one child is read by the other.
@@ -172,6 +173,7 @@ int test(string[] args){
 		Check("listener on localhost", "not available, group skipped", "not available, group skipped");
 	} else {
 		string url = server.Prefixes.First() + "remote.csx?run=" + DateTime.UtcNow.Ticks;
+		// Written here, not kept in modules/: its #load names the port the listener got and the stamp
 		Files.WriteTextFile(sandbox + "/useremote.csx", "#load \"" + url + "\"" + Environment.NewLine + @"int run(string[] args) {
 	Msg.Print(""remote="" + Remote());
 	return Remote() == ""remote"" ? 0 : 1;
@@ -203,167 +205,24 @@ int test(string[] args){
 }
 
 /// <summary>
-/// Writes the modules and the scripts of the sandbox. A stamp in every file makes the content of
-/// this run different from the previous one, so the first group compiles everything.
+/// Writes the modules and the scripts of the sandbox./// <summary>
+/// Copies the modules and the scripts of the example (modules/) into the sandbox, where the groups
+/// edit them. A stamp in front of every file makes the content of this run different from the
+/// previous one, so the first group compiles everything: the engine caches by content, across runs.
 /// </summary>
 void WriteSandbox(){
 	if (Folders.Exists(sandbox))
 		Folders.Delete(sandbox, true);
-	Folders.Create(sandbox);
-	Folders.Create(sandbox + "/a");
-	Folders.Create(sandbox + "/b");
-	string stamp = "// run " + DateTime.UtcNow.Ticks + Environment.NewLine;
-	// The module: a counter of its initializer runs, a list every script adds to, a type and a function
-	Files.WriteTextFile(sandbox + "/counter.csx", stamp + @"#pragma kombine requires 1.6
-#pragma kombine module
-using System.Collections.Generic;
-
-/// <summary>How many times the initializer ran: once per process.</summary>
-int Inits = 0;
-
-/// <summary>What the scripts recorded, in order.</summary>
-List<string> Seen = new List<string>();
-
-/// <summary>A type of the module: the same type in every script.</summary>
-class Widget {
-	public string Name;
-	public Widget(string name) { Name = name; Seen.Add(name); }
-}
-
-/// <summary>A function of the module.</summary>
-int Helper(int x) { return x * 2; }
-
-Inits++;
-Seen.Add(""counter-init"");
-");
-	// A module loading the module
-	Files.WriteTextFile(sandbox + "/outer.csx", stamp + @"#pragma kombine requires 1.6
-#pragma kombine module
-#load ""counter.csx""
-
-string OuterName() { return ""outer:"" + Helper(21); }
-Seen.Add(""outer-init"");
-");
-	// A helper without the pragma: merged into every script that loads it
-	Files.WriteTextFile(sandbox + "/helper.csx", stamp + @"int calls = 0;
-int Bump() { return ++calls; }
-");
-	// The runner and its children
-	Files.WriteTextFile(sandbox + "/runner.csx", stamp + @"#load ""counter.csx""
-#load ""helper.csx""
-using System.Collections.Generic;
-
-int once(string[] args) {
-	int failed = 0;
-	new Widget(""runner"");
-	if (Kombine(""child1.csx"", ""once"", args) != 0) failed++;
-	if (Kombine(""child2.csx"", ""once"", args) != 0) failed++;
-	if (Kombine(""child3.csx"", ""once"", args) != 0) failed++;
-	if (Inits != 1) failed++;
-	if (string.Join("","", Seen) != ""counter-init,runner,child1,child2"") failed++;
-	Msg.Print(""seen="" + string.Join("","", Seen) + "" inits="" + Inits, Msg.LogLevels.Verbose);
-	return failed;
-}
-
-int merge(string[] args) {
-	Bump(); Bump(); Bump();
-	int a = Kombine(""child1.csx"", ""merge"", args, false);
-	int b = Kombine(""child2.csx"", ""merge"", args, false);
-	int mine = Bump();
-	Msg.Print(""merge="" + mine + "","" + a + "","" + b, Msg.LogLevels.Verbose);
-	return (mine == 4 && a == 2 && b == 1) ? 0 : 1;
-}
-");
-	Files.WriteTextFile(sandbox + "/child1.csx", stamp + @"#load ""counter.csx""
-#load ""helper.csx""
-
-int once(string[] args) {
-	new Widget(""child1"");
-	return 0;
-}
-
-int merge(string[] args) {
-	Bump();
-	return Bump();
-}
-");
-	Files.WriteTextFile(sandbox + "/child2.csx", stamp + @"#load ""counter.csx""
-#load ""helper.csx""
-
-int once(string[] args) {
-	new Widget(""child2"");
-	// The static set by child1 is visible here: the same type, the same assembly
-	return Seen.Contains(""child1"") ? 0 : 1;
-}
-
-int merge(string[] args) {
-	return Bump();
-}
-");
-	Files.WriteTextFile(sandbox + "/child3.csx", stamp + @"#load ""helper.csx""
-
-int once(string[] args) {
-	return Bump() == 1 ? 0 : 1;
-}
-");
-	Files.WriteTextFile(sandbox + "/nested.csx", stamp + @"#load ""outer.csx""
-
-int order(string[] args) {
-	Msg.Print(""order="" + string.Join("","", Seen) + "" name="" + OuterName());
-	return 0;
-}
-");
-	// The failures
-	Files.WriteTextFile(sandbox + "/broken.csx", stamp + @"#pragma kombine module
-int Broken() { return ""not an int""; }
-");
-	Files.WriteTextFile(sandbox + "/usebroken.csx", stamp + @"#load ""broken.csx""
-int run(string[] args) {
-	Files.WriteTextFile(CurrentScriptFolder + ""/usebroken.ran"", ""ran"");
-	return 0;
-}
-");
-	Files.WriteTextFile(sandbox + "/future.csx", stamp + @"#pragma kombine requires 99.0
-#pragma kombine module
-int Future = 1;
-");
-	Files.WriteTextFile(sandbox + "/usefuture.csx", stamp + @"#load ""future.csx""
-int run(string[] args) { return 0; }
-");
-	Files.WriteTextFile(sandbox + "/usemissing.csx", stamp + @"#load ""missing.csx""
-int run(string[] args) { return 0; }
-");
-	Files.WriteTextFile(sandbox + "/abortmod.csx", stamp + @"#pragma kombine module
-Msg.PrintAndAbort(""expected abort of the module initializer"");
-");
-	Files.WriteTextFile(sandbox + "/useabort.csx", stamp + @"#load ""abortmod.csx""
-int run(string[] args) { return 0; }
-");
-	// The remote module, served from its folder by the listener of the example
-	Folders.Create(sandbox + "/remote");
-	Files.WriteTextFile(sandbox + "/remote/remote.csx", stamp + @"#pragma kombine requires 1.6
-#pragma kombine module
-string Remote() { return ""remote""; }
-");
-	// The duplicates: the same file name, another content, in two folders
-	Files.WriteTextFile(sandbox + "/a/shared.csx", stamp + @"#pragma kombine module
-string Which() { return ""a""; }
-");
-	Files.WriteTextFile(sandbox + "/b/shared.csx", stamp + @"#pragma kombine module
-string Which() { return ""b""; }
-");
-	Files.WriteTextFile(sandbox + "/dup.csx", stamp + @"#load ""a/shared.csx""
-int run(string[] args) {
-	Msg.Print(""dup="" + Which());
-	return Kombine(""b/usedup.csx"", ""run"", args);
-}
-");
-	Files.WriteTextFile(sandbox + "/b/usedup.csx", stamp + @"#load ""shared.csx""
-int run(string[] args) {
-	Msg.Print(""usedup="" + Which());
-	return Which() == ""b"" ? 0 : 1;
-}
-");
+	Folders.Create(new[] { sandbox + "/a", sandbox + "/b", sandbox + "/remote" });
+	string stamp = "// run " + DateTime.UtcNow.Ticks + "\n";
+	string source = CurrentScriptFolder + "/modules/";
+	string[] files = {
+		"counter.csx", "outer.csx", "helper.csx", "runner.csx", "child1.csx", "child2.csx", "child3.csx", "nested.csx",
+		"broken.csx", "usebroken.csx", "future.csx", "usefuture.csx", "usemissing.csx", "abortmod.csx", "useabort.csx",
+		"remote/remote.csx", "a/shared.csx", "b/shared.csx", "dup.csx", "b/usedup.csx"
+	};
+	foreach (string file in files)
+		Files.WriteTextFile(sandbox + "/" + file, stamp + (string)Files.ReadTextFile(source + file, true));
 }
 
 /// <summary>

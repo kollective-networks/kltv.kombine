@@ -33,32 +33,11 @@ int test(string[] args){
 	Msg.BeginIndent();
 
 	mkbBinary = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
-	sandbox = CurrentWorkingFolder + "/.tmp.input";
-	if (Folders.Exists(sandbox))
-		Folders.Delete(sandbox, true);
-	Folders.Create(sandbox);
-	// Reads to the end of its input and says how much it read
-	Files.WriteTextFile(sandbox + "/readall.csx", "int readall(string[] args){ string s = System.Console.In.ReadToEnd(); System.Console.WriteLine(\"read \" + s.Length); return 0; }");
-	// Echoes every line read, between brackets, and returns how many
-	Files.WriteTextFile(sandbox + "/lines.csx", "int lines(string[] args){ string? l; int n = 0; while ((l = System.Console.ReadLine()) != null) { System.Console.WriteLine(\"got [\" + l + \"]\"); n++; } return n; }");
-	// Succeeds only when the first line read is x
-	Files.WriteTextFile(sandbox + "/expect.csx", "int expect(string[] args){ return System.Console.ReadLine() == \"x\" ? 0 : 3; }");
-	// Asks two questions, echoes each answer, then reads to the end
-	Files.WriteTextFile(sandbox + "/dialog.csx", string.Join("\n", new[] {
-		"int dialog(string[] args){",
-		"\tSystem.Console.WriteLine(\"name?\");",
-		"\tstring? name = System.Console.ReadLine();",
-		"\tSystem.Console.WriteLine(\"hello [\" + name + \"]\");",
-		"\tSystem.Console.WriteLine(\"again?\");",
-		"\tstring? again = System.Console.ReadLine();",
-		"\tSystem.Console.WriteLine(\"bye [\" + again + \"]\");",
-		"\tSystem.Console.WriteLine(\"end \" + System.Console.In.ReadToEnd().Length);",
-		"\treturn 0;",
-		"}",
-	}));
+	// The programs: child scripts that read their input
+	scripts = CurrentScriptFolder + "/input";
 
 	Msg.Print("Tool    : " + Path.GetFullPath(mkbBinary));
-	Msg.Print("Sandbox : " + Path.GetFullPath(sandbox));
+	Msg.Print("Scripts : " + Path.GetFullPath(scripts));
 	Msg.RawPrint(Environment.NewLine);
 
 	var checks = new List<(string Name, Func<(bool, string, ToolResult?)> Run)> {
@@ -95,8 +74,6 @@ int test(string[] args){
 		Msg.RawPrint(Environment.NewLine);
 	}
 
-	Folders.Delete(sandbox, true);
-
 	TestSummary(passed, failed, 0, "input checks verified");
 
 	Msg.EndIndent();
@@ -111,13 +88,13 @@ int test(string[] args){
 }
 
 string mkbBinary = string.Empty;
-string sandbox = string.Empty;
+string scripts = string.Empty;
 
 /// <summary>
 /// The arguments that run one of the child scripts.
 /// </summary>
 string[] Child(string name){
-	return new[] { "-kfile:" + sandbox + "/" + name + ".csx", name };
+	return new[] { "-kfile:" + scripts + "/" + name + ".csx", name };
 }
 
 /// <summary>

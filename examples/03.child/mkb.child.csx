@@ -47,7 +47,7 @@ int test(string[] args){
 	//
 	// Values and objects to be shared with the children
 	//
-	Banner("[1/7] Export a value and share an object");
+	Banner("[1/8] Export a value and share an object");
 	// Exported values go to the script environment, inherited by the children (and by executed tools)
 	KValue myvar = "my value";
 	myvar.Export("myvar");
@@ -72,7 +72,7 @@ int test(string[] args){
 	// First child: imports the value and the object, exports a value for its own child, runs it
 	// and registers a run wide value. Its output is indented below.
 	//
-	Banner("[2/7] Child script child01 (runs its own child subchild01)");
+	Banner("[2/8] Child script child01 (runs its own child subchild01)");
 	int code = Kombine("child01/child01.csx", "test", args, false);
 	Check("child01 returned", code.ToString(), "0");
 	EndBanner();
@@ -80,7 +80,7 @@ int test(string[] args){
 	//
 	// What the parent sees once the child finished: registry values are run wide, exports are not
 	//
-	Banner("[3/7] Parent state after child01");
+	Banner("[3/8] Parent state after child01");
 	KValue regvalue = Share.Registry("myreg", "mykey");
 	Verify("Registry myreg/mykey", Tail(regvalue, 3), Unix(regvalue).TrimEnd('/').EndsWith("/child01/includes"), "a path ending in /child01/includes");
 	Check("Import another", Quote(KValue.Import("another", "not visible")), "\"not visible\"");
@@ -91,7 +91,7 @@ int test(string[] args){
 	// Second child: a sibling of the first one. It receives the parent exports and the registry,
 	// but not the values exported by its sibling.
 	//
-	Banner("[4/7] Child script child02 (sibling of child01)");
+	Banner("[4/8] Child script child02 (sibling of child01)");
 	code = Kombine("child02/child02.csx", "test", args, false);
 	Check("child02 returned", code.ToString(), "0");
 	EndBanner();
@@ -100,7 +100,7 @@ int test(string[] args){
 	// Tools: direct execution and through the system shell. The tool itself is used in silent mode,
 	// so the checks do not depend on any other program being installed.
 	//
-	Banner("[5/7] Tool execution");
+	Banner("[5/8] Tool execution");
 	string mkb = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
 	Check("Exec kversion", Exec(mkb, new string[] { "-ko:silent", "kversion" }).ToString(), "0");
 	Check("Exec missing script", Exec(mkb, new string[] { "-ko:silent", "-kfile:missing.csx", "any" }).ToString(), "1");
@@ -112,11 +112,8 @@ int test(string[] args){
 	// errors are printed under the abort line at normal level, not only the first line of the reason.
 	// With exitonerror false nothing is printed: the caller reads the reason in Engine.LastError.
 	//
-	Banner("[6/7] A child that does not compile");
-	string sandbox = CurrentWorkingFolder + "/.tmp.child";
-	System.IO.Directory.CreateDirectory(sandbox);
-	string broken = sandbox + "/broken.csx";
-	System.IO.File.WriteAllText(broken, "int broken(string[] args){\n\treturn undefined_symbol;\n}\n");
+	Banner("[6/8] A child that does not compile");
+	string broken = "child03/broken.csx";
 	System.Collections.Generic.List<string> printed = new System.Collections.Generic.List<string>();
 	Msg.OnMessage = (level, kind, module, message, indent) => {
 		if (level == Msg.LogLevels.Normal && kind == Msg.MessageKind.Error)
@@ -141,7 +138,6 @@ int test(string[] args){
 	code = Kombine(broken, "broken", null, false);
 	Msg.OnMessage = null;
 	Check("exitonerror false: code, printed, reason", code + ", " + printed.Count + ", " + Show(Engine.LastError.Message.Contains("CS0103")), "1, 0, true");
-	System.IO.Directory.Delete(sandbox, true);
 	EndBanner();
 
 	//
@@ -149,35 +145,8 @@ int test(string[] args){
 	// with the exit code and the error. It never aborts the caller. The console is watched to verify
 	// that nothing reaches it while the children run.
 	//
-	Banner("[7/7] Quiet child runs (KombineCapture)");
-	System.IO.Directory.CreateDirectory(sandbox);
-	string quiet = sandbox + "/quiet.csx";
-	System.IO.File.WriteAllText(quiet, string.Join("\n", new string[] {
-		"int ok(string[] args){",
-		"	Msg.Print(\"child says ok\");",
-		"	Msg.PrintTask(\"work: \");",
-		"	Msg.PrintTaskSuccess(\"done\");",
-		"	Progress.Default.Start(\"progress\");",
-		"	Progress.Default.Report(0.5);",
-		"	Progress.Default.Finish(\"finished\");",
-		"	return 0;",
-		"}",
-		"int fails(string[] args){",
-		"	Msg.Print(\"child says failing\");",
-		"	return 3;",
-		"}",
-		"int abort(string[] args){",
-		"	Msg.PrintAndAbort(\"child gives up\");",
-		"	return 0;",
-		"}",
-		"int nest(string[] args){",
-		"	KombineRun inner = KombineCapture(\"quiet.csx\", \"ok\");",
-		"	Msg.Print(\"inner \" + (inner.Succeeded ? \"ok\" : \"failed\"));",
-		"	return 0;",
-		"}",
-		""
-	}));
-	System.IO.File.WriteAllText(broken, "int broken(string[] args){\n\treturn undefined_symbol;\n}\n");
+	Banner("[7/8] Quiet child runs (KombineCapture)");
+	string quiet = "child03/quiet.csx";
 	System.IO.TextWriter console = Console.Out;
 	System.IO.StringWriter screen = new System.IO.StringWriter();
 	KombineRun okRun, failRun, abortRun, brokenRun, nestRun;
@@ -210,7 +179,66 @@ int test(string[] args){
 	string shown = screen.ToString();
 	Check("Print: the failure report", Show(shown.Contains("Script execution returned error") && shown.Contains("CS0103")), "true");
 	Check("Print: the output", Show(shown.Contains("child says ok") && shown.Contains("progress: finished")), "true");
-	System.IO.Directory.Delete(sandbox, true);
+	EndBanner();
+
+	//
+	// Indentation of child scripts. By default a child starts one level deeper than its caller. With
+	// Msg.IndentChildren false it starts where the caller left the indentation, so the caller decides.
+	// Msg.IndentWidth sets the spaces per level. Whatever a child leaves open or changes (a level it did
+	// not close, an abort inside an indented block, the two settings) is given back when it returns.
+	//
+	Banner("[8/8] Indentation of child scripts");
+	string indented = "child03/indent.csx";
+	System.Collections.Generic.List<string> depths = new System.Collections.Generic.List<string>();
+	Msg.OnMessage = (level, kind, module, message, indent) => {
+		if (message.StartsWith("depth "))
+			depths.Add(message.Substring(6));
+	};
+	int start = Msg.Indent;
+	Kombine(indented, "show");
+	Check("default: the child is one level deeper", string.Join(",", depths), (start + 1).ToString());
+	depths.Clear();
+	Msg.IndentChildren = false;
+	try {
+		Kombine(indented, "show");
+		Msg.BeginIndent();
+		Kombine(indented, "show");
+		Msg.EndIndent();
+	} finally {
+		Msg.IndentChildren = true;
+	}
+	Check("IndentChildren false: the caller decides", string.Join(",", depths), start + "," + (start + 1));
+	depths.Clear();
+	Kombine(indented, "settings");
+	Check("a child's settings reach its own children", string.Join(",", depths), (start + 1) + "," + (start + 1));
+	Check("a child's settings never reach its caller", Show(Msg.IndentChildren) + ", " + Msg.IndentWidth + ", " + Msg.Indent, "true, 4, " + start);
+	Kombine(indented, "open");
+	Check("a level left open is closed", Msg.Indent.ToString(), start.ToString());
+	code = Kombine(indented, "abort", null, false);
+	Check("abort inside a level: code, depth", code + ", " + Msg.Indent, "1, " + start);
+	code = Kombine(indented, "throws", null, false);
+	Check("exception inside a level: code, depth", code + ", " + Msg.Indent, "1, " + start);
+	Msg.OnMessage = null;
+	KombineRun deeper = KombineCapture(indented, "show");
+	Msg.IndentChildren = false;
+	KombineRun level = KombineCapture(indented, "show");
+	Msg.IndentChildren = true;
+	Check("KombineCapture follows the setting", Quote(deeper.Output.TrimEnd()) + " " + Quote(level.Output.TrimEnd()), "\"    depth " + (start + 1) + "\" \"depth " + start + "\"");
+	screen = new System.IO.StringWriter();
+	Console.SetOut(screen);
+	try {
+		Msg.IndentWidth = 2;
+		Msg.Print("two per level");
+		Msg.IndentWidth = 0;
+		Msg.Print("none");
+		Msg.IndentWidth = -3;
+		Msg.Print("negative");
+	} finally {
+		Msg.IndentWidth = 4;
+		Console.SetOut(console);
+	}
+	string[] widths = screen.ToString().Replace("\r", "").Split('\n');
+	Check("IndentWidth: spaces per level", Show(widths[0] == new string(' ', start * 2) + "two per level" && widths[1] == "none" && widths[2] == "negative"), "true");
 	EndBanner();
 
 	int failedChecks = Summary();

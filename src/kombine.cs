@@ -173,8 +173,10 @@ namespace Kltv.Kombine {
 					}
 				}
 			}
-			// If its not the first script (is a nested one) add indentation
-			if (kombineScript != null)
+			// The indentation is given back as it is now when the script returns, whatever it left open or changed
+			Msg.IndentState indent = Msg.SaveIndent();
+			// If its not the first script (is a nested one) add indentation, unless the caller turned it off
+			if (kombineScript != null && Msg.IndentChildren)
 				Msg.BeginIndent();
 			// Execute the script. 
 			//
@@ -185,8 +187,6 @@ namespace Kltv.Kombine {
 			} catch (Exception e) {
 				// We need to catch here to trap when the script itself wants to abort
 				Msg.PrintErrorMod("Exception executing script: " + e.Message, ".main");
-				if (kombineScript != null)
-					Msg.EndIndent();
 				result = Constants.ExitCodeFailure;
 			}
 			if (Config.SaveAlwaysOnExit) {
@@ -195,8 +195,7 @@ namespace Kltv.Kombine {
 				// Serialize the script state 
 				main.State.Serialize();
 			}
-			if (kombineScript != null)
-				Msg.EndIndent();
+			Msg.RestoreIndent(indent);
 			if (changedir)
 				Folders.CurrentFolderPop();
 			// Restore the current running script

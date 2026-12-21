@@ -466,8 +466,7 @@ void TestFailures(){
 	Check("other units compiled", Compiled(c), "a.c,c.c");
 	Check("not cancelled", Show(c.Cancelled), "false");
 	// The abort, through a child script that returns 1 with the reason
-	WriteChildScript();
-	int code = Kombine(Path.Combine(Sandbox, "child.csx"), "abort", null, false);
+	int code = RunChild("abort");
 	Check("abort through a child", code.ToString(), "1");
 	Check("reason in Engine.LastError", Engine.LastError.Message.Contains("bad.c") ? "names bad.c" : Engine.LastError.Message, "names bad.c");
 	// Missing files, unknown extension, mismatched lists, duplicates
@@ -699,8 +698,7 @@ void TestChildScript(){
 	Check("shared object untouched", defaults.Defines.Count().ToString(), "1");
 	long queuedBefore = Clang.Status.Queued;
 	long completedBefore = Clang.Status.Completed;
-	WriteChildScript();
-	int code = Kombine(Path.Combine(Sandbox, "child.csx"), "compile", null, false);
+	int code = RunChild("compile");
 	Check("child compiles", code.ToString(), "0");
 	Check("child took the output mode and the reporter", recorder.Started > 0 ? "progress line rendered by the child" : "no line", "progress line rendered by the child");
 	Check("child added to the status", (Clang.Status.Queued - queuedBefore) + " queued, " + (Clang.Status.Completed - completedBefore) + " completed", "3 queued, 3 completed");
@@ -712,13 +710,13 @@ void TestChildScript(){
 		EndBanner();
 		return;
 	}
-	int layered = Kombine(Path.Combine(Sandbox, "child.csx"), "layer", null, false);
+	int layered = RunChild("layer");
 	Check("child layers its own defaults", layered + ", child [" + Share.Registry("stack", "child") + "]", "0, child [FROM_PARENT=1,FROM_CHILD=1]");
 	Check("its child inherits them", (string)Share.Registry("stack", "grandchild"), "FROM_PARENT=1,FROM_CHILD=1");
 	Check("parent keeps its own", DefinesOf(new Clang()), "FROM_PARENT=1");
-	Kombine(Path.Combine(Sandbox, "child.csx"), "mutate", null, false);
+	RunChild("mutate");
 	Check("child changing its copy in place", DefinesOf(new Clang()) + ", object " + (defaults.Defines.Count() == 1 ? "untouched" : "changed"), "FROM_PARENT=1, object untouched");
-	int failedChild = Kombine(Path.Combine(Sandbox, "child.csx"), "fail", null, false);
+	int failedChild = RunChild("fail");
 	Check("child failing after setting its own", (failedChild != 0 ? "failed" : "succeeded") + ", " + DefinesOf(new Clang()), "failed, FROM_PARENT=1");
 	Clang.ClangOptions second = new Clang().Options;
 	second.Defines.Add("SECOND=1");
@@ -805,58 +803,22 @@ double RunSleepers(string exe, string lockFile, uint limit, out ToolResult resul
 }
 
 /// <summary>
-/// Writes the child script of the sandbox: "abort" compiles the error unit with the abort in
-/// effect, "compile" compiles three units with the defaults of the parent; "layer" adds a define
-/// to its defaults and runs itself again with "report", which registers what its child sees;
-/// "mutate" changes its copy of the defaults in place; "fail" sets its own and aborts.
+/// Writes the child script of the sandbox:/// <summary>
+/// Runs an action of the child script (child/child.csx) with the sandbox as its working folder, so
+/// it builds the sandbox's sources: "abort" compiles the error unit with the abort in effect,
+/// "compile" compiles three units with the defaults of the parent; "layer" adds a define to its
+/// defaults and runs itself again with "report", which registers what its child sees; "mutate"
+/// changes its copy of the defaults in place; "fail" sets its own and aborts.
 /// </summary>
-void WriteChildScript(){
-	string script = string.Join("\n", new[] {
-		"#load \"extensions/clang.csx\"",
-		"int abort(string[] args){",
-		"	Clang clang = new Clang();",
-		"	clang.Options.Output = ClangOutput.Silent;",
-		"	clang.Options.IncludeDirs = new KList { \"inc\", \"inc dir\" };",
-		"	clang.Compile(new KList { \"src/a.c\", \"src/bad.c\", \"src/c.c\" }, new KList { \"obj/child_a" + ObjExt + "\", \"obj/child_bad" + ObjExt + "\", \"obj/child_c" + ObjExt + "\" }, true);",
-		"	return 0;",
-		"}",
-		"int compile(string[] args){",
-		"	Clang clang = new Clang();",
-		"	clang.OpenCompileCommands(\"compile_commands.json\");",
-		"	ToolResult r = clang.Compile(new KList { \"src/a.c\", \"src/c.c\", \"src/main2.c\" }, new KList { \"obj/child_a" + ObjExt + "\", \"obj/child_c" + ObjExt + "\", \"obj/child_main2" + ObjExt + "\" }, false, true);",
-		"	return r.Status == ToolStatus.Failed ? 1 : 0;",
-		"}",
-		"string Defines(){",
-		"	string s = \"\";",
-		"	foreach (KValue d in new Clang().Options.Defines)",
-		"		s += (s.Length > 0 ? \",\" : \"\") + (string)d;",
-		"	return s;",
-		"}",
-		"int layer(string[] args){",
-		"	Clang clang = new Clang();",
-		"	clang.Options.Defines.Add(\"FROM_CHILD=1\");",
-		"	clang.Options.SetAsDefault();",
-		"	Share.Register(\"stack\", \"child\", Defines());",
-		"	return Kombine(\"child.csx\", \"report\", null, false);",
-		"}",
-		"int report(string[] args){",
-		"	Share.Register(\"stack\", \"grandchild\", Defines());",
-		"	return 0;",
-		"}",
-		"int mutate(string[] args){",
-		"	((Clang.ClangOptions)Clang.ClangOptions.SharedDefaults()!).Defines.Add(\"MUTATED=1\");",
-		"	return 0;",
-		"}",
-		"int fail(string[] args){",
-		"	Clang clang = new Clang();",
-		"	clang.Options.Defines.Add(\"FAILED_CHILD=1\");",
-		"	clang.Options.SetAsDefault();",
-		"	Msg.PrintAndAbort(\"the child fails after setting its own defaults\");",
-		"	return 0;",
-		"}",
-		""
-	});
-	File.WriteAllText(Path.Combine(Sandbox, "child.csx"), script);
+/// <returns>The exit code of the child.</returns>
+int RunChild(string action){
+	string child = CurrentScriptFolder + "/child/child.csx";
+	Folders.SetCurrentFolder(Sandbox);
+	try {
+		return Kombine(child, action, null, false, false);
+	} finally {
+		Folders.CurrentFolderPop();
+	}
 }
 
 // ------------------------------------------------------------------------------------------------

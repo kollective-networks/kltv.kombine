@@ -48,6 +48,16 @@ int throws(string[] args){
 }
 
 /// <summary>
+/// Narrows the width to 2 spaces a level and prints one level deeper: a capture keeps those 2 spaces.
+/// </summary>
+int narrow(string[] args){
+	Msg.IndentWidth = 2;
+	Msg.BeginIndent();
+	Msg.Print("narrow");
+	return 0;
+}
+
+/// <summary>
 /// Turns the automatic level off and narrows the width for itself and its children, prints its
 /// depth, and runs show: its child prints at the same depth.
 /// </summary>

@@ -2772,7 +2772,7 @@ public static class Git {
 		}
 		result.To = Hash(path, "HEAD") ?? string.Empty;
 		result.Status = result.From == result.To ? PullStatus.UpToDate : PullStatus.Updated;
-		if (plan.Apply && Inherit.Persist)
+		if (Inherit.Persist)
 			Refresh(path, plan);
 		return true;
 	}
@@ -2823,7 +2823,7 @@ public static class Git {
 		ToolResult r = Run(c);
 		if (!Ok(r))
 			return Fail(r, path);
-		if (plan.Apply && Inherit.Persist)
+		if (Inherit.Persist)
 			Refresh(path, plan);
 		return true;
 	}
@@ -3550,6 +3550,8 @@ public static class Git {
 		public string Reason = string.Empty;
 		/// <summary>The insteadOf entry of an ssh profile ("url.<base><owner>/.insteadOf=https://<host>/<owner>/"), for the pin.</summary>
 		public string InsteadOf = string.Empty;
+		/// <summary>The profile read from the source, applied or not; null without a source.</summary>
+		public Profile? Detected = null;
 	}
 
 	/// <summary>
@@ -3576,6 +3578,7 @@ public static class Git {
 			return plan;
 		}
 		Profile profile = DetectProfile(source, push);
+		plan.Detected = profile;
 		if (profile.Kind == AuthKind.None) {
 			Msg.Print("git: inherit: the source authenticates through the global setup, nothing to inherit", Msg.LogLevels.Verbose);
 			return plan;
@@ -3691,7 +3694,8 @@ public static class Git {
 			entries.Add(plan.InsteadOf);
 		if (plan.Profile.Kind == AuthKind.Helper)
 			entries.AddRange(plan.Profile.Helpers);
-		if (Inherit.Identity) {
+		// A source with nothing to inherit any more (None) leaves nothing pinned, its identity included
+		if (Inherit.Identity && plan.Profile.Kind != AuthKind.None) {
 			if (plan.Profile.Name.Length > 0)
 				entries.Add("user.name=" + plan.Profile.Name);
 			if (plan.Profile.Email.Length > 0)
@@ -3757,6 +3761,21 @@ public static class Git {
 		string? marked = ConfigGet(path, "kombine.inherited.keys");
 		if (string.IsNullOrEmpty(marked))
 			return;
-		Pin(path, plan, true);
+		if (plan.Apply) {
+			Pin(path, plan, true);
+			return;
+		}
+		// The plan does not apply because the source has nothing to inherit any more (its profile is
+		// None): the pin it left in this target goes, when the marker names that same source. A plan
+		// out of scope for another reason leaves the pin as it is
+		Profile? source = plan.Detected;
+		if (source == null || source.Kind != AuthKind.None)
+			return;
+		string from = ConfigGet(path, "kombine.inherited.source") ?? string.Empty;
+		if (from.Length == 0 || !string.Equals(System.IO.Path.GetFullPath(from).TrimEnd('/', '\\'), System.IO.Path.GetFullPath(source.Source).TrimEnd('/', '\\'), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) {
+			Msg.Print("git: inherit: the pin of " + path + " comes from another source (" + from + "), left as it is", Msg.LogLevels.Verbose);
+			return;
+		}
+		Pin(path, new Plan { Profile = source, Detected = source }, true);
 	}
 }

@@ -607,8 +607,10 @@ public class Clang {
 		// Sanity checks over the parameters passed
 		if (src.Count() != obj.Count())
 			return FailResult(ErrorCode.InvalidArgument, "the source and object lists must have the same number of elements (" + src.Count() + " and " + obj.Count() + ")", "Compile", abort);
-		if (src.HasDuplicates() || obj.HasDuplicates())
-			return FailResult(ErrorCode.InvalidArgument, "the source or object list has duplicates", "Compile", abort);
+		// The same file under two spellings (same.o, ./same.o) is a duplicate: one unit would overwrite another
+		string? repeated = Repeated(src) ?? Repeated(obj);
+		if (repeated != null)
+			return FailResult(ErrorCode.InvalidArgument, "the source or object list has duplicates: " + repeated, "Compile", abort);
 		// A rebuilt script no longer forces a rebuild of every unit, as the previous extension did: the
 		// command line of every unit is recorded, so a script change that alters it compiles by itself
 		// The listings, with Verbose
@@ -1555,6 +1557,18 @@ public class Clang {
 		if (abort)
 			Msg.PrintAndAbort(abortText ?? "clang " + source + " failed (" + code + "): " + message);
 		return false;
+	}
+
+	/// <summary>
+	/// The first file of a list that repeats an earlier one, compared by full path (case aside on
+	/// Windows and macOS); null when none repeats.
+	/// </summary>
+	private static string? Repeated(KList list) {
+		HashSet<string> seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+		foreach (KValue v in list)
+			if (!seen.Add(Path.GetFullPath(v.ToString())))
+				return v.ToString();
+		return null;
 	}
 
 	/// <summary>

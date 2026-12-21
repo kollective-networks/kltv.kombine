@@ -256,6 +256,8 @@ void TestFailures(){
 	Nasm n = Silent();
 	Check("lists of different length", Failure(n, n.Assemble(Srcs("add", "mul"), Objs(n, "add"))), "Failed, InvalidArgument");
 	Check("duplicate source", Failure(n, n.Assemble(Srcs("add", "add"), Objs(n, "add", "mul"))), "Failed, InvalidArgument");
+	// The same object under two spellings: the second unit would overwrite the first
+	Check("same object, two spellings", Failure(n, n.Assemble(Srcs("add", "mul"), new KList { Obj + "/add" + n.Options.ObjectExtension, Obj + "/./add" + n.Options.ObjectExtension })), "Failed, InvalidArgument");
 	Check("missing source", Failure(n, n.Assemble(Srcs("nope"), Objs(n, "nope"))), "Failed, NotFound");
 	Check("unknown extension", Failure(n, n.Assemble(new KList { Src + "/add.s" }, Objs(n, "add"))), "Failed, NotSupported");
 	n.Options.Defines.Add("");

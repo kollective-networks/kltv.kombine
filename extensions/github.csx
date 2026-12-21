@@ -7,7 +7,8 @@
 	Implements some helper functions to interact with github repositories, such as publish releases
 
 	Sign-in: with no Token set by the script (Auth = Auto, the default), the token is taken from the
-	first source that gives one: GH_TOKEN or GITHUB_TOKEN; the account pinned in the local git
+	first source that gives one: GH_TOKEN or GITHUB_TOKEN for github.com, GH_ENTERPRISE_TOKEN or
+	GITHUB_ENTERPRISE_TOKEN for another host (as gh does); the account pinned in the local git
 	configuration of the repository (credential.https://<host>.username), its token asked to git
 	(git credential fill) and then to gh for that account; gh's active account. With none, the calls
 	are anonymous. A token from the repository or gh is checked once (GET /user) against the pinned
@@ -392,9 +393,13 @@ public class Github {
 			Verbose("sign-in: no token, anonymous (Auth = Explicit)");
 			return;
 		}
-		string env = Env.Get("GH_TOKEN").ToString().Trim();
+		// The variables of the host, as gh reads them: a github.com token never goes to another host
+		bool dotcom = host == "github.com";
+		string first = dotcom ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN";
+		string second = dotcom ? "GITHUB_TOKEN" : "GITHUB_ENTERPRISE_TOKEN";
+		string env = Env.Get(first).ToString().Trim();
 		if (env.Length == 0)
-			env = Env.Get("GITHUB_TOKEN").ToString().Trim();
+			env = Env.Get(second).ToString().Trim();
 		if (env.Length > 0) {
 			Use(env, GithubAuthSource.Environment);
 			return;
@@ -676,7 +681,8 @@ public class Github {
 				return reply;
 			Fail(Classify(method, url, reply));
 			return null;
-		} catch (Exception e) {
+		} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
+			// The abort of Fail (ExitOnError) goes through untouched, with the error it carries
 			Fail(NetworkError(method, url, e, cts.IsCancellationRequested));
 			return null;
 		}
@@ -847,7 +853,7 @@ public class Github {
 					if (limit > 0 && count >= limit)
 						return true;
 				}
-			} catch (Exception e) {
+			} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
 				Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = next, Status = reply.Status, Message = "the answer could not be read: " + e.Message });
 				return false;
 			}
@@ -1019,8 +1025,13 @@ public class Github {
 			JsonElement obj = O(doc.RootElement, "object");
 			string type = S(obj, "type");
 			string sha = S(obj, "sha");
-			if (type != "tag")
+			if (type == "commit")
 				return sha;
+			if (type != "tag") {
+				// A tag may name a tree or a blob: that is no commit
+				Fail(new GithubError { Kind = GithubErrorKind.Invalid, Method = "GET", Url = url, Status = reply.Status, Message = "the tag " + tag + " names a " + (type.Length > 0 ? type : "object of no type") + " (" + sha + "), not a commit" });
+				return null;
+			}
 			url = Repo(owner, repo) + "/git/tags/" + Q(sha);
 		}
 		Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Message = "the tag " + tag + " names tags too deep to reach a commit" });
@@ -1160,13 +1171,27 @@ public class Github {
 			return null;
 		}
 		string content = "";
-		try {
-			// The content is base64 with line breaks
-			string encoded = S(root, "content").Replace("\n", "").Replace("\r", "");
-			content = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
-		} catch (Exception e) {
-			Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Status = reply.Status, Message = "the content could not be decoded: " + e.Message });
-			return null;
+		string encoding = S(root, "encoding");
+		if (encoding != "base64" || (S(root, "content").Length == 0 && L(root, "size") > 0)) {
+			// Not inline (a file over 1 MB comes with the encoding "none" and no content): read raw
+			Reply? raw = Call("GET", url, accept: "application/vnd.github.raw");
+			if (raw == null)
+				return null;
+			content = raw.Body;
+			long size = L(root, "size");
+			if (size > 0 && content.Length == 0) {
+				Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Status = raw.Status, Message = path + " has " + size + " bytes and its raw content came empty" });
+				return null;
+			}
+		} else {
+			try {
+				// The content is base64 with line breaks
+				string encoded = S(root, "content").Replace("\n", "").Replace("\r", "");
+				content = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+			} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
+				Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Status = reply.Status, Message = "the content could not be decoded: " + e.Message });
+				return null;
+			}
 		}
 		return new GithubFile { Path = S(root, "path"), Sha = S(root, "sha"), Content = content };
 	}
@@ -1227,19 +1252,39 @@ public class Github {
 	/// </summary>
 	public GithubRun? WaitForRun(string workflow, string reference, int timeout, int interval, string @event = "push", string? owner = null, string? repo = null) {
 		DateTime end = DateTime.UtcNow.AddMilliseconds(timeout);
-		while (true) {
-			GithubRun? run = GetLatestRun(workflow, reference, @event, owner, repo);
-			if (LastError.IsError)
-				return null;
-			if (run != null && run.Status == "completed")
-				return run;
-			if (DateTime.UtcNow >= end) {
-				Fail(new GithubError { Kind = GithubErrorKind.Network, Method = "GET", Url = Repo(owner, repo) + "/actions/workflows/" + Q(workflow) + "/runs",
-					Message = "timeout after " + timeout + " ms waiting for the run of " + workflow + " on " + reference + (run != null ? " (" + run.Status + ")" : " (no run yet)") });
-				return null;
+		int saved = Timeout;
+		GithubRun? run = null;
+		try {
+			while (true) {
+				// Each request and each pause are bounded by the time left
+				int left = Left(end);
+				if (left <= 0)
+					break;
+				Timeout = Math.Min(saved, left);
+				run = GetLatestRun(workflow, reference, @event, owner, repo);
+				if (LastError.IsError) {
+					if (LastError.Kind == GithubErrorKind.Network && Left(end) <= 0)
+						break;
+					return null;
+				}
+				if (run != null && run.Status == "completed")
+					return run;
+				left = Left(end);
+				if (left <= 0)
+					break;
+				Thread.Sleep(Math.Min(Math.Max(100, interval), left));
 			}
-			Thread.Sleep(Math.Max(100, interval));
+		} finally {
+			Timeout = saved;
 		}
+		Fail(new GithubError { Kind = GithubErrorKind.Network, Method = "GET", Url = Repo(owner, repo) + "/actions/workflows/" + Q(workflow) + "/runs",
+			Message = "timeout after " + timeout + " ms waiting for the run of " + workflow + " on " + reference + (run != null ? " (" + run.Status + ")" : " (no run yet)") });
+		return null;
+	}
+
+	/// <summary>The milliseconds left until a deadline, zero or less once it passed.</summary>
+	private static int Left(DateTime end) {
+		return (int)Math.Ceiling((end - DateTime.UtcNow).TotalMilliseconds);
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -1499,6 +1544,8 @@ public class Github {
 		try {
 			using FileStream file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
 			using HttpResponseMessage response = Exchange("POST", url, () => {
+				// Each request of the exchange (a redirect replays it) sends the file from its start
+				file.Position = 0;
 				StreamContent content = new StreamContent(new IdleStream(file, cts, Timeout));
 				content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 				content.Headers.ContentLength = file.Length;
@@ -1511,7 +1558,7 @@ public class Github {
 				return true;
 			Fail(Classify("POST", url, reply));
 			return false;
-		} catch (Exception e) {
+		} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
 			Fail(NetworkError("POST", url, e, cts.IsCancellationRequested));
 			return false;
 		}
@@ -1539,7 +1586,12 @@ public class Github {
 		if (!Folders.Exists(folder))
 			Folders.Create(folder);
 		string target = System.IO.Path.Combine(folder, assetName);
-		string partial = System.IO.Path.Combine(folder, "." + assetName + ".download");
+		// A name no file has: only the file this call creates is ever removed
+		string partial;
+		do {
+			partial = System.IO.Path.Combine(folder, "." + assetName + "." + Guid.NewGuid().ToString("N").Substring(0, 12) + ".download");
+		} while (Files.Exists(partial));
+		bool created = false;
 		string url = releases + "/assets/" + Q(asset.Id);
 		using CancellationTokenSource cts = new CancellationTokenSource(Timeout);
 		try {
@@ -1552,7 +1604,8 @@ public class Github {
 					return null;
 				}
 				using Stream input = response.Content.ReadAsStreamAsync(cts.Token).GetAwaiter().GetResult();
-				using FileStream output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None);
+				using FileStream output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+				created = true;
 				byte[] buffer = new byte[81920];
 				while (true) {
 					cts.CancelAfter(Timeout);
@@ -1564,12 +1617,13 @@ public class Github {
 			}
 			// Moved into place once whole (the API has no move of a file)
 			File.Move(partial, target, true);
+			created = false;
 			return target;
-		} catch (Exception e) {
+		} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
 			Fail(NetworkError("GET", url, e, cts.IsCancellationRequested));
 			return null;
 		} finally {
-			if (Files.Exists(partial))
+			if (created && Files.Exists(partial))
 				Files.Delete(partial);
 		}
 	}

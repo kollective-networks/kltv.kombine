@@ -68,11 +68,13 @@ Every run plans every file before it writes one, and one problem stops it with n
 - a link inside the project, unless `AllowLinks`;
 - a file the mod adds that the project already has, or an original the project no longer has.
 
-Each file is written to a temporary file next to it (`<file>.modder.tmp`), given its date, and
+Each file is written to a temporary file next to it (`<file>.modder-<12 hex digits>.tmp`, a name
+no file has), given its date, and
 renamed over the file in one step, so a crash never leaves a half-written file. Just before the
 rename the project file must still be what the plan saw, and the copy what was meant: a file that
 changes during the run stops it. The attributes of the file (read-only included) are kept; on
-Linux and macOS, its mode.
+Linux and macOS, its mode. A file of the project is never deleted for its name: a file named like a
+temporary file (`<file>.modder.tmp` included) is the project's, and stays.
 
 ## Journal
 
@@ -81,16 +83,23 @@ the phase and, for each file, what it was before the mod (content, date, attribu
 written and the folders created for it. Then:
 
 - an apply or a remove interrupted (Ctrl+C, a crash) is finished by running the same call again:
-  the files already done are skipped, and a temporary file left behind is removed;
+  the files already done are skipped, and a temporary file left behind is removed (only the one
+  the journal names: it is written in the journal before the copy is made);
 - `ApplyMod` is refused while a remove is not finished, and `RemoveMod` restores only what the
   apply changed: a file changed by someone else since (neither the original nor the mod) stops it,
   and the journal stays for when it is sorted out;
-- `VerifyMod` accepts the files the apply wrote.
+- `VerifyMod` accepts the files the apply wrote;
+- a project file that is not its original byte for byte (a local format, CRLF line ends, that
+  `Compare` accepts) is kept: the apply copies it to the folder `<journal>.kept` before writing,
+  with its SHA-256 in the journal, and `RemoveMod` gives back that copy, not the original. A copy
+  missing or changed stops the remove before anything is written. The folder is removed with the
+  journal.
 
 Change `Compare` between `Exact` and the others only with no journal open: the journal records
 which one it was written with.
 
-Without a journal, `RemoveMod` restores every file of the mod from `Org`, as earlier versions.
+Without a journal, `RemoveMod` restores every file of the mod from `Org`, as earlier versions: a
+local format of the project is lost.
 
 ## Dates
 

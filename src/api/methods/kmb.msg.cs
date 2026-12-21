@@ -481,20 +481,21 @@ namespace Kltv.Kombine.Api
 
 		/// <summary>
 		/// Writes a message that passed the log level: into the innermost capture when one is active,
-		/// to the console otherwise, with its color and the indentation of the depth given.
+		/// to the console otherwise, with its color and the indentation of the depth given (IndentWidth
+		/// spaces a level), then Pad spaces more: the indentation a replayed message had in its own run.
 		/// </summary>
-		private static void Emit(string Message, LogLevels Level, MessageKind Kind, ConsoleColor Color, bool SkipIndent, int Depth) {
+		private static void Emit(string Message, LogLevels Level, MessageKind Kind, ConsoleColor Color, bool SkipIndent, int Depth, int Pad = 0) {
 			lock (captureLock) {
 				if (captures.Count > 0) {
 					Capture capture = captures[captures.Count - 1];
-					capture.Messages.Add(new CapturedMessage(Level, Kind, Message, Math.Max(0, Depth - capture.BaseIndent), Color, SkipIndent));
+					capture.Messages.Add(new CapturedMessage(Level, Kind, Message, Math.Max(0, Depth - capture.BaseIndent), Color, SkipIndent, cm_IndentWidth, Pad));
 					return;
 				}
 			}
 			// Output to console with colors + indent
 			if (OutputDevice.HasFlag(OutputDevices.Console)) {
 				if (SkipIndent == false)
-					Message = Spaces(Depth) + Message;
+					Message = Spaces(Depth) + (Pad > 0 ? new string(' ', Pad) : string.Empty) + Message;
 				Console.ForegroundColor = Color;
 				Console.Write(Message);
 				Console.ResetColor();
@@ -519,17 +520,26 @@ namespace Kltv.Kombine.Api
 			public string Text { get; }
 			/// <summary>Its indentation depth, relative to the depth where the capture started.</summary>
 			public int Indent { get; }
+			/// <summary>The IndentWidth it was printed with: the spaces of one level of Indent.</summary>
+			public int IndentWidth { get; }
+			/// <summary>The spaces of its indentation, as its run printed it: Indent levels of IndentWidth, and
+			/// those of a nested run it was replayed from.</summary>
+			public int Spaces => Math.Max(0, Indent * IndentWidth) + Pad;
+			/// <summary>The spaces of a nested run it was replayed from, beyond Indent.</summary>
+			internal int Pad { get; }
 			/// <summary>The text exactly as printed: a task line has no newline, the others end with one.</summary>
 			internal string Raw { get; }
 			internal ConsoleColor Color { get; }
 			internal bool SkipIndent { get; }
 
-			internal CapturedMessage(LogLevels level, MessageKind kind, string raw, int indent, ConsoleColor color, bool skipIndent) {
+			internal CapturedMessage(LogLevels level, MessageKind kind, string raw, int indent, ConsoleColor color, bool skipIndent, int indentWidth, int pad = 0) {
 				Level = level;
 				Kind = kind;
 				Raw = raw;
 				Text = raw.TrimEnd('\r', '\n');
 				Indent = indent;
+				IndentWidth = indentWidth;
+				Pad = pad;
 				Color = color;
 				SkipIndent = skipIndent;
 			}
@@ -581,7 +591,8 @@ namespace Kltv.Kombine.Api
 		}
 
 		/// <summary>
-		/// Prints captured messages again, each with its color, at the current indentation plus its own.
+		/// Prints captured messages again, each with its color, at the current indentation plus its own,
+		/// its own as its run printed it (the IndentWidth of that run, not the current one).
 		/// They are not handed to the message handler again, which received them when they were printed;
 		/// inside another capture they go into it.
 		/// </summary>
@@ -591,18 +602,19 @@ namespace Kltv.Kombine.Api
 				if (LogType != LogTypes.Console || m.Level > LogLevel)
 					continue;
 				cm_Used = true;
-				Emit(m.Raw, m.Level, m.Kind, m.Color, m.SkipIndent, depth + m.Indent);
+				Emit(m.Raw, m.Level, m.Kind, m.Color, m.SkipIndent, depth, m.Spaces);
 			}
 		}
 
 		/// <summary>
-		/// Captured messages as plain text, indented relative to where the capture started.
+		/// Captured messages as plain text, indented relative to where the capture started, with the
+		/// IndentWidth each was printed with.
 		/// </summary>
 		internal static string ToText(IReadOnlyList<CapturedMessage> messages) {
 			System.Text.StringBuilder text = new System.Text.StringBuilder();
 			foreach (CapturedMessage m in messages) {
-				if (!m.SkipIndent)
-					text.Append(Spaces(m.Indent));
+				if (!m.SkipIndent && m.Spaces > 0)
+					text.Append(' ', m.Spaces);
 				text.Append(m.Raw);
 			}
 			return text.ToString();

@@ -7,7 +7,8 @@
 	Test of the GitHub extension (extensions/github.csx), by groups:
 
 		[1/5] Sign-in             the order of the sources: the script's Token, Auth = Explicit, GH_TOKEN
-		                          (git is not asked), the account pinned in a repository whose helper
+		                          (git is not asked), GH_TOKEN never taken for another host and
+		                          GH_ENTERPRISE_TOKEN there, the account pinned in a repository whose helper
 		                          gives a token (git credential fill, only "get" asked, nothing stored),
 		                          a pinned account with no token anywhere but gh's own, no pinned account
 		[2/5] Errors              no route is Network, never NotFound; a write without a credential sends
@@ -17,10 +18,13 @@
 		                          downloaded, a CI run of a public repository with workflows
 		                          (actions/checkout), a pull request that does not exist
 		[4/5] Writes              with the token of kltv_token, on the private test repository
-		                          (kltv.kombine.test.repo): a branch, a file created then updated, an
-		                          annotated tag, a pull request with its body from a file, a draft release
-		                          with an asset uploaded and downloaded back, published; all deleted at
-		                          the end. Skipped without kltv_token
+		                          (kltv.kombine.test.repo): a branch, a file created then updated, a file
+		                          over 1 MB read back (raw), an annotated tag, a tag naming a tree (no
+		                          commit), a pull request with its body from a file, a draft release with an
+		                          asset uploaded and downloaded back (a file named like the download's
+		                          temporary left alone), published; ExitOnError keeping a 404 as NotFound;
+		                          WaitForRun keeping its deadline; what the run created (a name of its own)
+		                          deleted at the end. Skipped without kltv_token
 		[5/5] Release verbs       CreateRelease, UploadAssets and PublishRelease fail before sending
 		                          anything without a credential
 
@@ -158,6 +162,17 @@ void TestSignIn(){
 	Env.Set("GITHUB_TOKEN", "kombine-test-github-token");
 	Github fromGithubToken = new Github { AuthRepository = pinned };
 	Check("GITHUB_TOKEN", fromGithubToken.AuthSource + ", " + Show(fromGithubToken.GetToken() == "kombine-test-github-token"), "Environment, true");
+	// Another host (Enterprise): the github.com variables are never its token, GH_ENTERPRISE_TOKEN is
+	Env.Set("GH_TOKEN", "kombine-test-env-token");
+	Env.Remove("GH_ENTERPRISE_TOKEN");
+	Env.Remove("GITHUB_ENTERPRISE_TOKEN");
+	Github enterprise = new Github { Host = "ghe.kombine-test.invalid", AuthRepository = PlainRepository("enterprise") };
+	Check("GH_TOKEN not taken for another host", Show(enterprise.AuthSource != GithubAuthSource.Environment) + ", " + Show(enterprise.GetToken() != "kombine-test-env-token"), "true, true");
+	Env.Set("GH_ENTERPRISE_TOKEN", "kombine-test-enterprise-token");
+	Github byEnterprise = new Github { Host = "ghe.kombine-test.invalid", AuthRepository = PlainRepository("enterprise2") };
+	Check("GH_ENTERPRISE_TOKEN for another host", byEnterprise.AuthSource + ", " + Show(byEnterprise.GetToken() == "kombine-test-enterprise-token"), "Environment, true");
+	Env.Remove("GH_TOKEN");
+	Env.Remove("GH_ENTERPRISE_TOKEN");
 	Env.Remove("GITHUB_TOKEN");
 
 	string ghLogin = GhLogin();
@@ -353,17 +368,33 @@ void TestWrites(){
 		Skip("[4/5]", offlineReason);
 		return;
 	}
+	// The fixtures the extension has no verb for (a tag naming a tree) and the cleanup go through Http
+	Dictionary<string, string> headers = new Dictionary<string, string> {
+		{ "Accept", "application/vnd.github+json" },
+		{ "Authorization", "Bearer " + token },
+		{ "X-GitHub-Api-Version", "2022-11-28" },
+		{ "User-Agent", "KombineBuildEngine/" + MkbVersionShort() }
+	};
+	string api = "https://api.github.com/repos/" + PublicOwner + "/" + TestRepo;
 	Github g = new Github { Owner = PublicOwner, Repository = TestRepo, Token = token };
-	string name = "kombine-test-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+	// A name of this run alone: two runs at the same second never share a branch or a tag
+	string name = "kombine-test-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
 	string path = name + "/note.txt";
 	string releaseId = "";
+	// What this run created: only that is deleted at the end
+	bool branchMade = false;
+	bool tagMade = false;
+	bool treeTagMade = false;
 	Check("AuthSource, Login", g.AuthSource + ", " + Show(g.Login.Length > 0), "Token, true");
 	try {
 		string? main = g.GetBranchCommit("main");
 		Check("GetBranchCommit main", Show(main != null), "true");
 		if (main == null)
 			return;
-		Check("CreateBranch", Show(g.CreateBranch(name, main)), "true");
+		branchMade = g.CreateBranch(name, main);
+		Check("CreateBranch", Show(branchMade), "true");
+		if (!branchMade)
+			return;
 		g.CreateBranch(name, main);
 		Check("CreateBranch again: Conflict", g.LastError.Kind.ToString(), "Conflict");
 
@@ -380,12 +411,38 @@ void TestWrites(){
 		Check("Compare main...branch", cmp == null ? g.LastError : cmp.Status + " " + cmp.AheadBy + ", " + string.Join(",", cmp.Commits.Select(c => c.Sha == first ? "first" : c.Sha == second ? "second" : "?")), "ahead 2, first,second");
 		Check("ListCommits of a path", string.Join(",", (g.ListCommits(name, path) ?? new List<GithubCommit>()).Select(c => c.Message)), "Update the note,Create a note");
 
+		// A file over 1 MB: the contents API gives no content (encoding none), the extension reads it raw
+		string large = string.Concat(Enumerable.Repeat("0123456789abcdef\n", 70000));
+		string? largeCommit = g.PutFile(name + "/large.txt", name, large, "Add a file over 1 MB");
+		Check("PutFile over 1 MB", Show(largeCommit != null), "true");
+		GithubFile? largeFile = g.GetFile(name + "/large.txt", name);
+		Check("GetFile over 1 MB", largeFile == null ? g.LastError : Show(largeFile.Content == large) + ", " + largeFile.Content.Length, "true, " + large.Length);
+
+		// ExitOnError: the abort carries the error of the answer, a 404 stays NotFound
+		g.ExitOnError = true;
+		string aborted = "no abort";
+		try {
+			g.GetFile(name + "/kombine-no-such-file.txt", name);
+		} catch (Exception e) {
+			aborted = e.GetType().Name;
+		}
+		g.ExitOnError = false;
+		Check("ExitOnError keeps the error", aborted + ", " + g.LastError.Kind + ", " + g.LastError.Status, "ScriptAbortException, NotFound, 404");
+
 		string? tagObject = g.CreateTag(name, second, "Annotated tag of the example");
+		tagMade = tagObject != null;
 		Check("CreateTag, annotated", Show(tagObject != null && tagObject != second), "true");
 		Check("GetTagCommit follows it", g.GetTagCommit(name) ?? g.LastError, second);
 		Check("ListTags", string.Join(",", g.ListTags(name) ?? new List<string>()), name);
 		g.CreateTag(name, second, "again");
 		Check("CreateTag again: Conflict", g.LastError.Kind.ToString(), "Conflict");
+		// A tag may name a tree: that is no commit
+		string commitJson = Http.GetDocument(api + "/git/commits/" + second, headers);
+		string treeSha = commitJson.Length == 0 ? "" : System.Text.Json.JsonDocument.Parse(commitJson).RootElement.GetProperty("tree").GetProperty("sha").GetString() ?? "";
+		treeTagMade = treeSha.Length > 0 && Http.PostDocument(api + "/git/refs", "{\"ref\":\"refs/tags/" + name + "-tree\",\"sha\":\"" + treeSha + "\"}", headers);
+		Check("a tag naming a tree", Show(treeTagMade), "true");
+		string? treeCommit = g.GetTagCommit(name + "-tree");
+		Check("GetTagCommit, a tree: Invalid", Show(treeCommit == null) + ", " + g.LastError.Kind, "true, Invalid");
 
 		GithubPullRequest? pull = g.CreatePullRequest("main", name, "Kombine example " + name, "", "pr.body.md");
 		Check("CreatePullRequest, body from a file", pull == null ? g.LastError : Show(pull.Number > 0) + ", " + pull.State, "true, open");
@@ -411,26 +468,35 @@ void TestWrites(){
 		GithubRelease? draft = g.GetRelease(releaseId);
 		Check("the asset, uploaded", draft != null && draft.Assets.TryGetValue("asset.txt", out GithubAsset? a) ? a.State : g.LastError, "uploaded");
 		string folder = Path.Combine(Sandbox, "private");
+		// A file of the folder named like the download's temporary file of earlier versions: never touched
+		Folders.Create(folder);
+		Files.WriteTextFile(Path.Combine(folder, ".asset.txt.download"), "a file of the folder");
 		string? downloaded = g.DownloadAsset(name, "asset.txt", folder);
 		Check("DownloadAsset, private draft", downloaded == null ? g.LastError : Show(Files.ReadTextFile(downloaded).ToString() == Files.ReadTextFile("asset.txt").ToString()), "true");
 		g.DownloadAsset(name, "missing.txt", folder);
-		Check("DownloadAsset, wrong name", g.LastError.Kind + ", " + string.Join(",", Directory.GetFiles(folder).Select(Path.GetFileName)), "NotFound, asset.txt");
+		Check("DownloadAsset, wrong name", g.LastError.Kind + ", " + string.Join(",", Directory.GetFiles(folder).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal)), "NotFound, .asset.txt.download,asset.txt");
+		Check("a file of the same name stays", Files.ReadTextFile(Path.Combine(folder, ".asset.txt.download")).ToString(), "a file of the folder");
 		Check("PublishRelease", Show(g.PublishRelease(releaseId)) + ", draft " + Show(g.GetRelease(releaseId)?.Draft ?? true), "true, draft false");
 		Check("RequireScopes", Show(g.RequireScopes("repo")) + ", " + g.LastError.Kind, "true, None");
+
+		// WaitForRun on a branch with no run: it gives up at its deadline, not a whole interval later
+		System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+		GithubRun? waited = g.WaitForRun("test.yml", "kombine-no-such-branch", 1000, 10000, "push", "actions", "checkout");
+		long elapsed = watch.ElapsedMilliseconds;
+		Check("WaitForRun keeps its deadline", Show(waited == null) + ", " + g.LastError.Kind + ", " + (elapsed < 4000 ? "within" : elapsed + " ms"), "true, Network, within");
+		Check("Timeout given back", g.Timeout.ToString(), "30000");
 	} finally {
-		// The release, the tag and the branch (which closes the pull request) are deleted
-		Dictionary<string, string> headers = new Dictionary<string, string> {
-			{ "Accept", "application/vnd.github+json" },
-			{ "Authorization", "Bearer " + token },
-			{ "X-GitHub-Api-Version", "2022-11-28" },
-			{ "User-Agent", "KombineBuildEngine/" + MkbVersionShort() }
-		};
-		string api = "https://api.github.com/repos/" + PublicOwner + "/" + TestRepo;
+		// What this run created: the release, the tags and the branch (which closes the pull request)
 		if (releaseId.Length > 0)
 			Http.DeleteDocument(api + "/releases/" + releaseId, headers);
-		Http.DeleteDocument(api + "/git/refs/tags/" + name, headers);
-		Http.DeleteDocument(api + "/git/refs/heads/" + name, headers);
-		Check("cleaned up", Show(g.GetBranchCommit(name) == null && !g.LastError.IsError), "true");
+		if (tagMade)
+			Http.DeleteDocument(api + "/git/refs/tags/" + name, headers);
+		if (treeTagMade)
+			Http.DeleteDocument(api + "/git/refs/tags/" + name + "-tree", headers);
+		if (branchMade) {
+			Http.DeleteDocument(api + "/git/refs/heads/" + name, headers);
+			Check("cleaned up", Show(g.GetBranchCommit(name) == null && !g.LastError.IsError), "true");
+		}
 		EndBanner();
 	}
 }
@@ -451,6 +517,9 @@ void TestReleaseVerbs(){
 	EndBanner();
 }
 
+// ------------------------------------------------------------------------------------------------
+// [6/6] Local server
+// ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------------------------------------

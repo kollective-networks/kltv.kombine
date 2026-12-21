@@ -478,6 +478,9 @@ void TestFailures(){
 	Check("mismatched lists", clang.LastError.Code.ToString(), "InvalidArgument");
 	r = clang.Compile(Sources("a.c", "a.c"), Objects("a.c", "b.o"), false);
 	Check("duplicates", clang.LastError.Code.ToString(), "InvalidArgument");
+	// The same object under two spellings: the second unit would overwrite the first
+	r = clang.Compile(Sources("a.c", "c.c"), new KList { Obj + "/a" + ObjExt, Obj + "/./a" + ObjExt }, false);
+	Check("same object, two spellings", clang.LastError.Code + ", " + r.Status, "InvalidArgument, Failed");
 	r = clang.Librarian(Objects("nope.c"), Archive());
 	Check("missing object", clang.LastError.Code + ", " + r.Status, "NotFound, Failed");
 	// A symbol defined by two objects: reported by the librarian, where the mistake is, as a warning

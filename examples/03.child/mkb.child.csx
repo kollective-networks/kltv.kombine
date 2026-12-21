@@ -224,6 +224,19 @@ int test(string[] args){
 	KombineRun level = KombineCapture(indented, "show");
 	Msg.IndentChildren = true;
 	Check("KombineCapture follows the setting", Quote(deeper.Output.TrimEnd()) + " " + Quote(level.Output.TrimEnd()), "\"    depth " + (start + 1) + "\" \"depth " + start + "\"");
+	// A child with 2 spaces a level, captured by a caller with 4: two levels deeper, 4 spaces, in
+	// Output and in Print(), as the child printed them
+	KombineRun narrow = KombineCapture(indented, "narrow");
+	Check("captured width: Output", Quote(narrow.Output.TrimEnd('\r', '\n')), "\"    narrow\"");
+	screen = new System.IO.StringWriter();
+	Console.SetOut(screen);
+	try {
+		narrow.Print();
+	} finally {
+		Console.SetOut(console);
+	}
+	string replayed = Array.Find(screen.ToString().Replace("\r", "").Split('\n'), l => l.TrimStart() == "narrow") ?? "(none)";
+	Check("captured width: Print()", Quote(replayed), Quote(new string(' ', start * 4 + 4) + "narrow"));
 	screen = new System.IO.StringWriter();
 	Console.SetOut(screen);
 	try {

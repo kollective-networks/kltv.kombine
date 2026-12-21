@@ -319,6 +319,12 @@ public class Modder {
 						entry.OrgKey = original ? Key(orgF) : "";
 						entry.ModKey = current;
 						entry.ModTime = entry.OrgTime;
+					} else if (present && original && Journal != "") {
+						// Not the original byte for byte (a local format the comparison accepts): the journal
+						// keeps a copy of it, and the remove gives back that copy
+						string exact = Files.Hash(target);
+						if (exact != Files.Hash(orgF))
+							entry.KeptKey = exact;
 					}
 					entry.Created = MissingFolders(target);
 					plan.Add(entry);
@@ -327,6 +333,12 @@ public class Modder {
 			}
 			if (problems.Count > 0)
 				return Fail("The mod cannot be applied, nothing was changed:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", problems));
+
+			// The copies the journal keeps are made before it names them
+			foreach (Entry entry in entries) {
+				if (entry.KeptKey != "" && entry.ModKey == "" && !KeepCopy(entry))
+					return false;
+			}
 
 			// The journal is written before the first change
 			plan.Phase = "applying";
@@ -343,7 +355,7 @@ public class Modder {
 					Msg.PrintTask("Applying file: " + entry.Path);
 					string target = Target(entry.Path);
 					string source = Join(Mod, entry.Path);
-					if (!DropTemporary(target))
+					if (!DropTemporary(entry, plan))
 						return false;
 					string wanted = Key(source);
 					string current = Key(target);
@@ -369,7 +381,7 @@ public class Modder {
 							Msg.PrintTaskError(" Failed");
 							return Fail(entry.Path + ": the folder cannot be created: " + Folders.LastError);
 						}
-						if (!WriteFile(entry.Path, source, target, ticks, entry.Added ? -1 : entry.OrgAttr, entry.OrgMode, current, wanted))
+						if (!WriteFile(entry, plan, source, target, ticks, entry.Added ? -1 : entry.OrgAttr, entry.OrgMode, current, wanted))
 							return false;
 						entry.ModKey = wanted;
 						entry.ModTime = ticks;
@@ -430,7 +442,9 @@ public class Modder {
 				string? problem = PathProblem(entry.Path);
 				if (problem != null)
 					problems.Add(entry.Path + ": " + problem);
-				else if (!entry.Added && !Files.Exists(Join(Org, entry.Path)))
+				else if (!entry.Added && entry.KeptKey != "" && Files.Hash(KeptPath(entry.Path)) != entry.KeptKey)
+					problems.Add(entry.Path + ": the copy the journal keeps of it is missing or changed: " + KeptPath(entry.Path));
+				else if (!entry.Added && entry.KeptKey == "" && !Files.Exists(Join(Org, entry.Path)))
 					problems.Add(entry.Path + ": the original is missing in " + Org);
 			}
 			if (problems.Count > 0)
@@ -447,7 +461,7 @@ public class Modder {
 				foreach (Entry entry in plan.Files) {
 					Msg.PrintTask("Removing on file: " + entry.Path);
 					string target = Target(entry.Path);
-					if (!DropTemporary(target))
+					if (!DropTemporary(entry, plan))
 						return false;
 					string current = Key(target);
 					if (entry.Added) {
@@ -467,7 +481,8 @@ public class Modder {
 						if (!RemoveFolders(entry, target))
 							return false;
 					} else {
-						string orgF = Join(Org, entry.Path);
+						// The copy the journal keeps, when the project file was not the original byte for byte
+						string orgF = entry.KeptKey != "" ? KeptPath(entry.Path) : Join(Org, entry.Path);
 						string wanted = Key(orgF);
 						bool keep = KeepDates && journal != null;
 						if (current == wanted || (journal != null && current == entry.OrgKey)) {
@@ -483,7 +498,7 @@ public class Modder {
 							long ticks = keep ? entry.OrgTime : DateTime.UtcNow.Ticks;
 							int attr = journal != null ? entry.OrgAttr : (current != "" ? AttrOf(target) : -1);
 							int mode = journal != null ? entry.OrgMode : (current != "" ? ModeOf(target) : 0);
-							if (!WriteFile(entry.Path, orgF, target, ticks, attr, mode, current, wanted))
+							if (!WriteFile(entry, plan, orgF, target, ticks, attr, mode, current, wanted))
 								return false;
 							entry.ModKey = "";
 							if (!SaveJournal(plan))
@@ -554,8 +569,18 @@ public class Modder {
 	// The plan: folders, names, links
 	// ------------------------------------------------------------------------------------------------
 
-	// The suffix of the temporary file written next to a target before it is renamed over it
-	private const string TempSuffix = ".modder.tmp";
+	// A name for a temporary file next to a file, that no file has: the suffix after the file's name
+	private static string TempSuffixFor(string file) {
+		while (true) {
+			string suffix = ".modder-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".tmp";
+			if (!Files.Exists(file + suffix) && !Folders.Exists(file + suffix))
+				return suffix;
+		}
+	}
+
+	// The folder where the journal keeps the copies of project files that were not the originals byte for byte
+	private string KeptFolder => Journal + ".kept";
+	private string KeptPath(string file) => KeptFolder + "/" + file;
 
 	// The full path of the project, without a trailing separator
 	private string PrjFull = "";
@@ -761,19 +786,48 @@ public class Modder {
 		}
 	}
 
-	// A temporary file left by an interrupted run is removed
-	private bool DropTemporary(string target) {
-		string temp = target + TempSuffix;
+	// The temporary file an interrupted run left is removed: only the one the journal names
+	private bool DropTemporary(Entry entry, JournalData plan) {
+		if (entry.Temp == "")
+			return true;
+		string temp = Target(entry.Path) + entry.Temp;
 		if (Files.Exists(temp) && !Files.Delete(temp))
 			return Fail("A temporary file of an earlier run cannot be removed: " + temp + ": " + Files.LastError);
+		entry.Temp = "";
+		return SaveJournal(plan);
+	}
+
+	// Copies the project file into the journal's folder, before the journal names the copy
+	private bool KeepCopy(Entry entry) {
+		string target = Target(entry.Path);
+		string kept = KeptPath(entry.Path);
+		// Kept already by an interrupted apply
+		if (Files.Exists(kept) && Files.Hash(kept) == entry.KeptKey)
+			return true;
+		string? folder = Path.GetDirectoryName(Path.GetFullPath(kept));
+		if (folder != null && !Folders.Exists(folder) && !Folders.Create(folder))
+			return Fail(entry.Path + ": the folder of the copy the journal keeps cannot be created: " + folder);
+		if (Files.Exists(kept) && OperatingSystem.IsWindows())
+			File.SetAttributes(kept, FileAttributes.Normal);
+		if (!Files.Copy(target, kept, false))
+			return Fail(entry.Path + ": the copy the journal keeps cannot be written: " + kept + ": " + Files.LastError);
+		if (OperatingSystem.IsWindows())
+			File.SetAttributes(kept, FileAttributes.Normal);
+		if (Files.Hash(kept) != entry.KeptKey)
+			return Fail(entry.Path + ": the project file changed while the journal kept a copy of it, nothing was changed");
 		return true;
 	}
 
 	// Writes the source over the target in one step: a temporary copy next to it, with its date, then
 	// renamed over it. Just before the rename the target must still be what was planned (expected) and
 	// the copy what was meant to be written (wanted), and the path must still have no link
-	private bool WriteFile(string file, string source, string target, long ticks, int attr, int mode, string expected, string wanted) {
-		string temp = target + TempSuffix;
+	private bool WriteFile(Entry entry, JournalData plan, string source, string target, long ticks, int attr, int mode, string expected, string wanted) {
+		string file = entry.Path;
+		// The journal names the temporary file before it exists: only that one is removed by a later run
+		entry.Temp = TempSuffixFor(target);
+		string temp = target + entry.Temp;
+		if (!SaveJournal(plan))
+			return false;
 		try {
 			if (!Files.Copy(source, temp, false)) {
 				Msg.PrintTaskError(" Failed");
@@ -791,7 +845,9 @@ public class Modder {
 			else if (LinkOnTheWay(file) != null)
 				problem = "the path goes through a link: " + LinkOnTheWay(file);
 			if (problem != null) {
-				Files.Delete(temp);
+				if (Files.Delete(temp))
+					entry.Temp = "";
+				SaveJournal(plan);
 				Msg.PrintTaskError(" Failed");
 				return Fail(file + ": " + problem + ", nothing was written. Journal: " + Journal);
 			}
@@ -799,11 +855,13 @@ public class Modder {
 				Msg.PrintTaskError(" Failed");
 				return Fail(file + ": the file cannot be replaced: " + Files.LastError);
 			}
+			entry.Temp = "";
 			SetAttributes(target, attr, mode);
 			return true;
 		} catch (Exception ex) {
-			if (Files.Exists(temp))
-				Files.Delete(temp);
+			if (!Files.Exists(temp) || Files.Delete(temp))
+				entry.Temp = "";
+			SaveJournal(plan);
 			Msg.PrintTaskError(" Failed");
 			return Fail(file + ": " + ex.Message);
 		}
@@ -823,6 +881,8 @@ public class Modder {
 		public int OrgMode;                              // its mode (Linux, macOS)
 		public string ModKey = "";                       // the key of what was written, empty when not written
 		public long ModTime;                             // the date it was given
+		public string KeptKey = "";                      // the SHA-256 of the copy the journal keeps, empty when none
+		public string Temp = "";                         // the suffix of the temporary file being written, empty when none
 		public List<string> Created = new List<string>(); // folders created for it, outermost first
 	}
 
@@ -859,8 +919,12 @@ public class Modder {
 					OrgAttr = o["orgAttr"]?.GetValue<int>() ?? -1,
 					OrgMode = o["orgMode"]?.GetValue<int>() ?? 0,
 					ModKey = o["modKey"]?.GetValue<string>() ?? "",
-					ModTime = o["modTime"]?.GetValue<long>() ?? 0
+					ModTime = o["modTime"]?.GetValue<long>() ?? 0,
+					KeptKey = o["keptKey"]?.GetValue<string>() ?? "",
+					Temp = o["temp"]?.GetValue<string>() ?? ""
 				};
+				if (entry.Temp != "" && (entry.Temp.Contains('/') || entry.Temp.Contains('\\') || !entry.Temp.StartsWith(".modder-") || !entry.Temp.EndsWith(".tmp")))
+					return Fail("The journal names a temporary file that modder does not write: " + entry.Temp + ". Journal: " + Journal);
 				foreach (JsonNode? f in o["created"] as JsonArray ?? new JsonArray())
 					entry.Created.Add(f?.GetValue<string>() ?? "");
 				data.Add(entry);
@@ -885,7 +949,7 @@ public class Modder {
 			files.Add(new JsonObject {
 				["path"] = e.Path, ["added"] = e.Added,
 				["orgKey"] = e.OrgKey, ["orgTime"] = e.OrgTime, ["orgAttr"] = e.OrgAttr, ["orgMode"] = e.OrgMode,
-				["modKey"] = e.ModKey, ["modTime"] = e.ModTime, ["created"] = created
+				["modKey"] = e.ModKey, ["modTime"] = e.ModTime, ["keptKey"] = e.KeptKey, ["temp"] = e.Temp, ["created"] = created
 			});
 		}
 		JsonObject root = new JsonObject { ["version"] = 1, ["phase"] = journal.Phase, ["keys"] = journal.Keys, ["files"] = files };
@@ -897,6 +961,8 @@ public class Modder {
 			return true;
 		if (!Files.Delete(Journal))
 			return Fail("The journal cannot be removed: " + Journal + ": " + Files.LastError);
+		if (Folders.Exists(KeptFolder) && !Folders.Delete(KeptFolder, true))
+			return Fail("The copies the journal kept cannot be removed: " + KeptFolder + ": " + Folders.LastError);
 		return true;
 	}
 
@@ -929,12 +995,14 @@ public class Modder {
 		string? folder = Path.GetDirectoryName(Path.GetFullPath(file));
 		if (folder != null && !Folders.Exists(folder) && !Folders.Create(folder))
 			return Fail("The folder of the " + what + " cannot be created: " + folder);
-		string temp = file + TempSuffix;
+		string temp = file + TempSuffixFor(file);
 		string text = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
 		if (!Files.WriteTextFile(temp, text))
 			return Fail("The " + what + " cannot be written: " + temp + ": " + Files.LastError);
-		if (!Files.Move(temp, file, true))
+		if (!Files.Move(temp, file, true)) {
+			Files.Delete(temp);
 			return Fail("The " + what + " cannot be written: " + file + ": " + Files.LastError);
+		}
 		return true;
 	}
 

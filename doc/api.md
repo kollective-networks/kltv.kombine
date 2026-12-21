@@ -369,8 +369,8 @@ else {
 | `int ExitCode` | The exit code of the child. |
 | `bool Succeeded` | `ExitCode == 0`. The exit code decides: a child whose action returns non-zero fails with no `Error`. |
 | `ApiError Error` | The reason when the child could not run or aborted, as `Engine.LastError` holds it after `Kombine()`; `None` when it ran to the end. |
-| `string Output` | What the child printed, as plain text, indented relative to the call. |
-| `IReadOnlyList<Msg.CapturedMessage> Messages` | The messages one by one: `Level`, `Kind`, `Text` (with the module prefix), `Indent` (relative to the call). |
+| `string Output` | What the child printed, as plain text, indented relative to the call, with the `IndentWidth` the child printed with (`Print()` replays it the same way). |
+| `IReadOnlyList<Msg.CapturedMessage> Messages` | The messages one by one: `Level`, `Kind`, `Text` (with the module prefix), `Indent` (relative to the call), `IndentWidth` (the spaces of a level when it was printed), `Spaces` (its indentation in spaces). |
 | `TimeSpan Duration` | How long the child ran. |
 | `void Print()` | Shows the run as `Kombine()` would have: the messages with their colors at the current indentation, then, on failure, "Script execution returned error" with the exit code and the whole reason. |
 

@@ -96,6 +96,11 @@ The public release runs these stages, and stops with the reason at the first tha
 2. **Tests**: the smoke tests (`smoke`), unless `skiptests`.
 3. **Packages**: the version number generated, `src/version.cs` stamped for the build and always
    restored, the packages of every platform built into `out/pkg/` with `version.txt`.
+
+   Since 1.8 the packages are built before the tests, and the tests run on the engine just built
+   for this machine, not on the `mkb` running the release; a failure stops the release before
+   anything is committed. A package missing its tool, or any copy or compression that fails,
+   stops it too.
 4. **Changelog**: `## [unreleased]` becomes `## [<version>]`.
 5. **Git**: the release commit ("Release &lt;version&gt;", the changelog only), the annotated tag
    `Release-<version>` on it, and the push of `main` and of the tag.
@@ -109,8 +114,16 @@ Every stage can be run again. Once the packages are built, the version is kept i
 network gone during an upload) is finished by running `mkb release` again, which resumes with the
 same version without building again, keeps the commit and the tag already made, skips the packages
 already on the GitHub release and uploads again one whose upload did not finish. `mkb release restart`
-discards the release in progress instead. A build stopped before it restored `src/version.cs`
+discards the release in progress instead. With `check`, `restart` discards nothing: it says what it
+would discard and checks as if it had. The state also records the commit the packages were built
+from, and a resume refuses to go on unless HEAD is that commit, the release commit on top of it, or
+the reopened changelog on top of that: it would tag other source than the packages hold. A build stopped before it restored `src/version.cs`
 (the process killed) leaves its backup, which the next run restores first.
+A tag `Release-<version>` that already exists must be on the release commit of the packages (the
+commit on top of the one they were built from), whatever HEAD is: the resume and the Git stage stop
+on a tag anywhere else instead of pushing it. The backup of `src/version.cs` is restored only while
+the file is still its stamped copy: a file edited since stops the release until one of the two is
+kept, and with `check` nothing is restored or deleted, the backup only reported.
 
 An internal version checks nothing but that no public release is in progress (it would replace its
 packages): it builds from the tree as it is, and warns when the tree has uncommitted changes, since

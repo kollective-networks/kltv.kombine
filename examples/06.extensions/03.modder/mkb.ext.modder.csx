@@ -11,8 +11,10 @@
 		[1/8] Verify                 the compare modes; a file the mod adds that the project already has
 		[2/8] Apply and remove       without a journal: an extensionless file, the placeholders, an added
 		                             file in new folders, files already applied left alone
-		[3/8] Journal and dates      KeepDates, read-only kept, created folders removed, the journal retired
-		[4/8] Interrupted runs       an apply and a remove stopped half way, finished by the next run
+		[3/8] Journal and dates      KeepDates, read-only kept, created folders removed, the journal retired,
+		                             a locally formatted project given back byte for byte
+		[4/8] Interrupted runs       an apply and a remove stopped half way, finished by the next run; only
+		                             the temporary file the journal names is removed
 		[5/8] Changed files          a project file changed by someone else stops the run
 		[6/8] Links                  a junction inside the project, AllowLinks, a project that is a link
 		[7/8] Unsafe names           .git, a Windows device name, a name ending in a dot
@@ -167,6 +169,20 @@ void TestJournal(){
 	Modder n = Fresh();
 	n.KeepDates = true;
 	Check("KeepDates needs a journal", Show(n.ApplyMod()) + " " + Has(n.LastError, "needs a journal"), "false true");
+
+	// A project formatted locally: the comparison accepts it, the remove gives back its own bytes
+	m = Fresh();
+	m.Journal = JournalFile;
+	Files.WriteTextFile(P("src/main.cc"), Text(P("src/main.cc")).Replace("return 0", "return  0").Replace("\n", "\r\n"));
+	Files.WriteTextFile(P("src/util.h"), Text(P("src/util.h")).Replace("\n", "\r\n"));
+	string mainBytes = Files.Hash(P("src/main.cc"));
+	string utilBytes = Files.Hash(P("src/util.h"));
+	Check("Verify the formatted project", Show(m.VerifyMod()), "true", m.LastError);
+	Check("Apply over it", Show(m.ApplyMod()) + " " + Tree(), "true main=mod util=mod deps=mod added=yes", m.LastError);
+	Check("The journal keeps the two", Show(Files.Exists(JournalFile + ".kept/src/main.cc")) + " " + Show(Files.Exists(JournalFile + ".kept/src/util.h")) + " " + Show(Files.Exists(JournalFile + ".kept/DEPS")), "true true false");
+	Check("Remove", Show(m.RemoveMod()), "true", m.LastError);
+	Check("Bytes restored", Show(Files.Hash(P("src/main.cc")) == mainBytes) + " " + Show(Files.Hash(P("src/util.h")) == utilBytes) + " " + Is("DEPS"), "true true org");
+	Check("Kept copies retired", Show(Folders.Exists(JournalFile + ".kept")), "false");
 	EndBanner();
 }
 
@@ -181,18 +197,24 @@ void TestInterrupted(){
 	m.Progress = (file, done, total) => { if (done == 2) throw new OperationCanceledException("interrupted on purpose"); };
 	Check("Apply interrupted", Interrupt(() => m.ApplyMod()) + " " + m.State, "interrupted applying");
 	Check("Files applied so far", InState("mod").ToString(), "2");
-	// What a crash in the middle of a write leaves next to the file
-	Files.WriteTextFile(P("src/main.cc") + ".modder.tmp", "half written");
+	// What a crash in the middle of a write leaves next to the file: the temporary the journal names
+	string leftover = ".modder-0123456789ab.tmp";
+	Check("Journal names a leftover", Show(NameTemporary("src/util.h", leftover)), "true");
+	Files.WriteTextFile(P("src/util.h") + leftover, "half written");
+	// A project file that only looks like a temporary is not modder's: it stays
+	Files.WriteTextFile(P("src/main.cc") + ".modder.tmp", "a project file");
 	m.Progress = null;
 	Check("Apply again finishes it", Show(m.ApplyMod()) + " " + m.State, "true applied", m.LastError);
 	Check("Tree after apply", Tree(), "main=mod util=mod deps=mod added=yes");
-	Check("Temporary file removed", Temporaries().ToString(), "0");
+	Check("Journaled temporary removed", Temporaries().ToString(), "0");
+	Check("Look-alike kept on apply", Text(P("src/main.cc") + ".modder.tmp"), "a project file");
 	m.Progress = (file, done, total) => { if (done == 1) throw new OperationCanceledException("interrupted on purpose"); };
 	Check("Remove interrupted", Interrupt(() => m.RemoveMod()) + " " + m.State, "interrupted restoring");
 	m.Progress = null;
 	Check("Apply refused, remove open", Show(m.ApplyMod()) + " " + Has(m.LastError, "did not finish"), "false true");
 	Check("Remove again finishes it", Show(m.RemoveMod()) + " '" + m.State + "'", "true ''", m.LastError);
 	Check("Tree after remove", Tree(), "main=org util=org deps=org added=no");
+	Check("Look-alike kept on remove", Text(P("src/main.cc") + ".modder.tmp"), "a project file");
 	EndBanner();
 }
 
@@ -372,9 +394,22 @@ int InState(string state){
 
 int Temporaries(){
 	int n = 0;
-	foreach (KValue file in Glob(Sandbox + "/prj", "**/*.modder.tmp"))
+	foreach (KValue file in Glob(Sandbox + "/prj", "**/*.modder-*.tmp"))
 		n++;
 	return n;
+}
+
+// Writes in the journal the temporary file a write of the file was making, as a crash leaves it
+bool NameTemporary(string file, string suffix){
+	if (System.Text.Json.Nodes.JsonNode.Parse(Files.ReadTextFile(JournalFile).ToString()) is not System.Text.Json.Nodes.JsonObject root)
+		return false;
+	foreach (System.Text.Json.Nodes.JsonNode? node in root["files"]!.AsArray()) {
+		if (node?["path"]?.GetValue<string>() != file)
+			continue;
+		node["temp"] = suffix;
+		return Files.WriteTextFile(JournalFile, root.ToJsonString());
+	}
+	return false;
 }
 
 // Runs a call that the Progress callback interrupts

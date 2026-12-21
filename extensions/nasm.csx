@@ -430,8 +430,10 @@ public class Nasm {
 		LastAssemble = result;
 		if (src.Count() != obj.Count())
 			return FailResult(ErrorCode.InvalidArgument, "the source and object lists must have the same number of elements (" + src.Count() + " and " + obj.Count() + ")", "Assemble", abort);
-		if (src.HasDuplicates() || obj.HasDuplicates())
-			return FailResult(ErrorCode.InvalidArgument, "the source or object list has duplicates", "Assemble", abort);
+		// The same file under two spellings (same.obj, ./same.obj) is a duplicate: one unit would overwrite another
+		string? repeated = Repeated(src) ?? Repeated(obj);
+		if (repeated != null)
+			return FailResult(ErrorCode.InvalidArgument, "the source or object list has duplicates: " + repeated, "Assemble", abort);
 		Listing("Include paths:", Options.IncludeDirs, VerboseLevel);
 		Listing("Defines:", Options.Defines, VerboseLevel);
 		Listing("Pre includes:", Options.PreIncludes, VerboseLevel);
@@ -997,6 +999,18 @@ public class Nasm {
 		if (abort)
 			Msg.PrintAndAbort(abortText ?? "nasm " + source + " failed (" + code + "): " + message);
 		return false;
+	}
+
+	/// <summary>
+	/// The first file of a list that repeats an earlier one, compared by full path (case aside on
+	/// Windows and macOS); null when none repeats.
+	/// </summary>
+	private static string? Repeated(KList list) {
+		HashSet<string> seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+		foreach (KValue v in list)
+			if (!seen.Add(Path.GetFullPath(v.ToString())))
+				return v.ToString();
+		return null;
 	}
 
 	/// <summary>Records a failure and returns the failed ToolResult (the one given, or a default).</summary>

@@ -862,6 +862,18 @@ void TestHelperPin(string root, Func<string> Dest){
 	Check("clone by commit", Show(pinnedOk), "true");
 	Check("Config key given twice", Values(byCommit, "kombine.test"), "[one] [two]");
 	Check("credential.helper pinned by commit", Values(byCommit, "credential.helper"), "[] [kombine-test-helper two]");
+	// The source drops its last credential setting (its profile becomes None): Pull and Fetch remove
+	// the pin it left, the marker included, and leave the key set by hand
+	RawGit(source, "config", "--local", "--unset-all", "credential.helper");
+	RawGit(source, "config", "--local", "--unset-all", "credential.username");
+	Git.Inherit = new InheritSettings { Enabled = true, Source = source, Probe = false };
+	Git.Info(source);
+	Check("source without helpers: AuthKind", Git.LastInfo.AuthKind.ToString(), "None");
+	Check("Pull, source None", Show(Git.Pull(target, new PullOptions { Submodules = false, Timeout = 30000 })), "true");
+	Check("pin removed by Pull", Values(target, "credential.helper") + " " + Values(target, "kombine.inherited.keys") + " " + Values(target, "kombine.inherited.source"), "(none) (none) (none)");
+	Check("key set by hand still left", Values(target, "credential.username"), "[by-hand]");
+	Check("Fetch, source None", Show(Git.Fetch(byCommit, new FetchOptions { Timeout = 30000 })), "true");
+	Check("pin removed by Fetch", Values(byCommit, "credential.helper") + " " + Values(byCommit, "kombine.inherited.keys"), "(none) (none)");
 }
 
 /// <summary>

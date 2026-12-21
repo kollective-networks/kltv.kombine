@@ -166,6 +166,10 @@ public class Bin2cpp {
 		LastGenerate = result;
 		if (bin.Count() != cpp.Count())
 			return Fail(ErrorCode.InvalidArgument, "the number of binary files must match the number of output files (" + bin.Count() + " and " + cpp.Count() + ")", "Generate");
+		// Two binaries writing the same source, under any spelling, would overwrite each other
+		string? repeated = Repeated(cpp);
+		if (repeated != null)
+			return Fail(ErrorCode.InvalidArgument, "the output list has duplicates: " + repeated, "Generate");
 		if (!Prepare(bin, cpp, result))
 			return false;
 		Folders.Create(cpp.AsFolders());
@@ -357,6 +361,18 @@ public class Bin2cpp {
 	/// </summary>
 	private static string GetFriendlyName(string filePath) {
 		return filePath.Replace('/', '.').Replace('\\', '.').ToLower();
+	}
+
+	/// <summary>
+	/// The first file of a list that repeats an earlier one, compared by full path (case aside on
+	/// Windows and macOS); null when none repeats.
+	/// </summary>
+	private static string? Repeated(KList list) {
+		HashSet<string> seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+		foreach (KValue v in list)
+			if (!seen.Add(Path.GetFullPath(v.ToString())))
+				return v.ToString();
+		return null;
 	}
 
 	// --------------------------------------------------------------------------------------------

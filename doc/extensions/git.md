@@ -389,6 +389,9 @@ A key is written whole each time: its old values are removed first, so a second 
 adds on top. `Pull` and `Fetch` refresh the pin of a target holding the marker: the keys
 follow the source, and a key the source no longer has is removed from the target. A key the
 marker does not name, set by hand in the target, is left alone. The marker names each key
-once, and nothing secret is written.
+once, and nothing secret is written. When the source drops its last credential setting (its
+profile becomes `None`, nothing to inherit), `Pull` and `Fetch` on a target whose marker names
+that same source remove the keys pinned and the marker; a target pinned from another source,
+or out of scope for another reason, keeps its pin.
 
 [Back to the extensions index](../extensions.md)

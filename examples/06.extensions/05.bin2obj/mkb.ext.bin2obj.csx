@@ -305,6 +305,8 @@ void TestFailures(){
 	Check("missing binary, single output present", Show(c.Generate(Inputs("a.bin", "nope.bin"), Single())) + ", " + c.LastError.Code, "false, NotFound");
 	Check("mismatched lists", Show(c.Generate(Inputs("a.bin", "b.bin"), Outputs("a.bin"))) + ", " + c.LastError.Code, "false, InvalidArgument");
 	Check("duplicate name", Show(c.Generate(Inputs("a.bin", "a.bin"), Outputs("a.bin", "b.obj"))) + ", " + c.LastError.Code, "false, InvalidArgument");
+	// Two binaries writing the same object under two spellings would overwrite each other
+	Check("same output, two spellings", Show(c.Generate(Inputs("a.bin", "b.bin"), new KList { Gen + "/a.obj", Gen + "/./a.obj" })) + ", " + c.LastError.Code, "false, InvalidArgument");
 	string machine = c.Machine;
 	c.Machine = "mips";
 	Check("unknown machine", Show(c.Generate(Inputs("a.bin"), Outputs("a.bin"))) + ", " + c.LastError.Code, "false, InvalidArgument");

@@ -223,6 +223,10 @@ public class Bin2obj {
 		LastGenerate = result;
 		if (bin.Count() != obj.Count())
 			return Fail(ErrorCode.InvalidArgument, "the number of binary files must match the number of output files (" + bin.Count() + " and " + obj.Count() + ")", "Generate");
+		// Two binaries writing the same object, under any spelling, would overwrite each other
+		string? repeated = Repeated(obj);
+		if (repeated != null)
+			return Fail(ErrorCode.InvalidArgument, "the output list has duplicates: " + repeated, "Generate");
 		if (!Prepare(bin, obj, result))
 			return false;
 		Folders.Create(obj.AsFolders());
@@ -355,6 +359,18 @@ public class Bin2obj {
 			return "unknown machine: " + Machine + " (x86, x64, arm or arm64)";
 		if (Format == ObjectFormat.MachO && Machine != "x64" && Machine != "arm64")
 			return "Mach-O objects take the x64 or arm64 machines, not " + Machine;
+		return null;
+	}
+
+	/// <summary>
+	/// The first file of a list that repeats an earlier one, compared by full path (case aside on
+	/// Windows and macOS); null when none repeats.
+	/// </summary>
+	private static string? Repeated(KList list) {
+		HashSet<string> seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+		foreach (KValue v in list)
+			if (!seen.Add(Path.GetFullPath(v.ToString())))
+				return v.ToString();
 		return null;
 	}
 

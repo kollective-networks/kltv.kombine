@@ -36,7 +36,7 @@ Set `Owner`, `Repository` and `Token` once on the instance; every call uses them
 | `GithubRelease? GetRelease(string releaseId)` | A release by id: `Id`, `Tag`, `Draft` and its `Assets` by file name (`Id`, `Name`, `State`). Null when the request failed. |
 | `string LastError` | The reason of the last request that failed in `FindRelease`, `GetRelease` or `UploadAssets`, empty otherwise. Since 1.8 a `GithubError`, set by every verb (see [Errors](#errors)); it converts to its text, empty without a failure. |
 | `string CreateRelease(string tag, string name, string notes, bool draft = true)` | Creates a release (draft by default) and returns its id. If the release already exists, the existing id is returned. |
-| `bool UploadAssets(string releaseId, string[] filePaths)` | Uploads the given files as release assets. An asset the release already has, complete, is skipped; one whose upload did not finish is deleted and uploaded again. |
+| `bool UploadAssets(string releaseId, string[] filePaths)` | Uploads the given files as release assets. An asset the release already has, complete, is skipped; one whose upload did not finish is deleted and uploaded again. A redirected upload (307, 308) sends the whole file again to the new address. |
 | `bool PublishRelease(string releaseId)` | Publishes the (draft) release. |
 
 Since 1.8 every one of these verbs takes `string? owner = null, string? repo = null` last, falling
@@ -66,7 +66,7 @@ token is used. The sign-in runs once per instance, at the first call; changing `
 | # | Source | `AuthSource` | Rule |
 | --- | --- | --- | --- |
 | 1 | `Token` set by the script | `Token` | Always wins. |
-| 2 | `GH_TOKEN`, then `GITHUB_TOKEN` | `Environment` | For CI and automation. No account check. |
+| 2 | `GH_TOKEN`, then `GITHUB_TOKEN` (github.com); `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` (another `Host`) | `Environment` | For CI and automation. No account check. The variables of the host only, as gh reads them: a github.com token is never sent to an Enterprise host. |
 | 3 | The account pinned in the repository | `GitCredential`, `GhUser` | `credential.https://<host>.username` in the local configuration of `AuthRepository`. Its token is asked to git (`git credential fill` in that repository, so the repository's own helpers answer, the setup the git extension's inheritance keeps in clones), then to gh for that account (`gh auth token --user`; skipped by a gh too old to have `--user`). |
 | 4 | gh's active account | `GhActive` | `gh auth token --hostname <host>`. When the repository pins an account, only after git and gh had no token for it, and the account check then refuses gh's account if it differs. |
 | 5 | None | `Anonymous` | Reads of public data only. |
@@ -118,6 +118,8 @@ Every verb resets `LastError` and, on a failure, returns null or false and sets 
 (`Kind`), the HTTP status (`Status`, zero when no response came or nothing was sent), the method
 (`Method`), the address (`Url`) and GitHub's message (`Message`), any token masked. With
 `ExitOnError` the failure aborts the script instead. Detail lines go to the verbose level only.
+The abort carries the error of the failure as it is (a 404 stays `NotFound` with its status), and
+`LastError` holds it after the abort is caught.
 
 | `Kind` | When |
 | --- | --- |
@@ -149,7 +151,7 @@ paths.
 | `bool CanRead(string owner, string repo)` | True when the repository is visible to the account; false when not. |
 | `bool RequireScopes(params string[] scopes)` | True when the token has them (a wider scope counts for a narrower one). |
 | `string? GetBranchCommit(string branch)` | The commit SHA; null when the branch does not exist. |
-| `string? GetTagCommit(string tag)` | The commit SHA; an annotated tag is followed to its commit. `NotFound` for a missing tag. |
+| `string? GetTagCommit(string tag)` | The commit SHA; an annotated tag is followed to its commit. `NotFound` for a missing tag; `Invalid` for a tag that names a tree or a blob, never its SHA as a commit. |
 | `List<string>? ListTags(string prefix = "", int limit = 0)` | The tag names starting with the prefix, without `refs/tags/`. |
 | `string? CreateTag(string tag, string commit, string message)` | Creates an annotated tag (the tag object, then its ref); returns the tag object's SHA. `Conflict` when it exists. |
 | `bool CreateBranch(string name, string commit)` | Creates a branch on a commit. `Conflict` when it exists. |
@@ -157,14 +159,14 @@ paths.
 | `GithubCommit? GetCommit(string sha)` | A commit by SHA, short SHA, branch or tag: `Sha` (full), `Message`, `Author`, `Date` (committer date), the `since` of `ListCommits`. |
 | `List<GithubFileChange>? GetCommitFiles(string sha)` | The files of a commit, `Path` and `Status`, every page. |
 | `List<GithubCommit>? ListCommits(string? branch = null, string? path = null, DateTime? since = null, int limit = 0)` | The commits, newest first; every filter optional. |
-| `GithubFile? GetFile(string path, string? reference = null)` | `Content` (decoded), `Sha` (the blob), `Path`. A missing file is `NotFound`, never an empty text. |
+| `GithubFile? GetFile(string path, string? reference = null)` | `Content` (decoded), `Sha` (the blob), `Path`. A missing file is `NotFound`, never an empty text. A file the contents API does not inline (over 1 MB, encoding `none`) is read raw (`application/vnd.github.raw`); raw content that comes empty for a file with a size is `Failed`. |
 | `string? PutFile(string path, string branch, string content, string message)` | Creates or updates the file in one call (its blob SHA is read first when it exists); returns the commit SHA. |
 | `GithubRun? GetLatestRun(string workflow, string reference, string event = "push")` | The latest run of a workflow (file name or id) for a branch, or a tag for push events: `Id`, `Status`, `Conclusion`, `Url`, `HeadSha`, `Created`. Null when there is none. |
-| `GithubRun? WaitForRun(string workflow, string reference, int timeout, int interval, string event = "push")` | Asks every `interval` ms until the run is completed; `Network` when `timeout` ms run out. Prints nothing. |
+| `GithubRun? WaitForRun(string workflow, string reference, int timeout, int interval, string event = "push")` | Asks every `interval` ms until the run is completed; `Network` when `timeout` ms run out. The pause and each request are bounded by the time left, so it never runs a whole interval past `timeout`. Prints nothing. |
 | `GithubPullRequest? FindPullRequest(string head, string state = "all")` | The pull request of a branch of the owner: `Number`, `Url`, `State`, `Merged`. Null when there is none. |
 | `GithubPullRequest? CreatePullRequest(string base, string head, string title, string body = "", string? bodyFile = null)` | Opens it, the body from the text or from `bodyFile`. `Invalid` with GitHub's message when one exists. |
 | `List<GithubRelease>? ListReleases(bool drafts = true, bool prereleases = true, int limit = 0)` | The releases, every page; drafts need a token. |
-| `string? DownloadAsset(string tag, string assetName, string folder)` | Downloads an asset of the release of a tag (drafts with a token) into the folder and returns its path. The token goes to GitHub's hosts only, never to the storage host it redirects to; the file is written aside and moved into place, so a failure leaves none. `NotFound` names the release or the asset. |
+| `string? DownloadAsset(string tag, string assetName, string folder)` | Downloads an asset of the release of a tag (drafts with a token) into the folder and returns its path. The token goes to GitHub's hosts only, never to the storage host it redirects to; the file is written aside and moved into place, so a failure leaves none. The file aside has a name no file has (`.<asset>.<12 hex digits>.download`), and only the one the call wrote is removed: a file of the folder is never deleted for its name. `NotFound` names the release or the asset. |
 
 ```csharp
 #load "extensions/github.csx"

@@ -137,7 +137,8 @@ namespace Kltv.Kombine.Api {
 		}
 
 		/// <summary>
-		/// Deletes a file.
+		/// Deletes a file. A read-only file is cleared first, and a file still in use is retried for about
+		/// two seconds. A symbolic link is deleted as a link: its target stays.
 		/// </summary>
 		/// <param name="Filename">File to be deleted.</param>
 		/// <returns>True if okey, false otherwise (see LastError).</returns>
@@ -146,7 +147,10 @@ namespace Kltv.Kombine.Api {
 			if (!FSAPI.FileExists(Filename))
 				return Fail(ErrorCode.NotFound, "The file to delete does not exist", Filename);
 			try {
-				File.Delete(Filename);
+				FileInfo file = new FileInfo(Filename);
+				if (!Folders.IsLink(file))
+					Folders.ClearReadOnly(file);
+				Folders.Retry(() => File.Delete(file.FullName), new Folders.RetryBudget());
 				return true;
 			} catch (Exception ex) {
 				return Fail(ex, Filename);

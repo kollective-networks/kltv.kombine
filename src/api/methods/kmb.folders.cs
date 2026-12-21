@@ -158,52 +158,162 @@ namespace Kltv.Kombine.Api {
 		}
 
 		/// <summary>
-		/// Delete a folder and optionally its subfolders
+		/// Delete a folder and optionally its subfolders.
+		/// A junction or symbolic link is removed as a link and never followed, whether it is the folder
+		/// given or an entry inside it: what it points to is left as it is. Read-only files and folders
+		/// are cleared first. A file still in use, or a folder not empty yet while the system finishes
+		/// the deletes inside it, is retried for about two seconds. Without DeleteSubFolders a folder
+		/// with subfolders fails before anything is deleted. When something cannot be deleted the rest
+		/// is deleted anyway, and LastError names the first entry that failed and how many were left.
 		/// </summary>
 		/// <param name="folder">Folder to delete.</param>
 		/// <param name="DeleteSubFolders">If subfolders should be deleted as well. Default false.</param>
-		/// <returns></returns>
+		/// <returns>True when the folder is gone (or never existed); false with LastError otherwise.</returns>
 		public static bool Delete(string folder, bool DeleteSubFolders = false) {
 			LastError = ApiError.None;
-			if (Directory.Exists(folder)) {
-				Msg.PrintMod("Deleting folder:"+folder, ".folders", Msg.LogLevels.Verbose);
-				DirectoryInfo directory = new DirectoryInfo(folder);
-				// Delete files inside the folder (just in case we need to set attributes in order to delete the folder)
-				foreach (FileInfo file in directory.GetFiles()) {
-					try {
-						File.SetAttributes(file.FullName, FileAttributes.Normal);
-						file.Delete();
-					} catch (Exception ex) {
-						return Fail(ex, file.FullName);
-					}
-				}
-				// Remove subfolders if requested
-				if (DeleteSubFolders) {
-					foreach (DirectoryInfo subDirectory in directory.GetDirectories()) {
-						try {
-							File.SetAttributes(subDirectory.FullName, FileAttributes.Normal);
-							if (Delete(subDirectory.FullName, true) == false)
-								return false;
-							subDirectory.Delete();
-						} catch (Exception ex) {
-							if (ex is not DirectoryNotFoundException)
-								return Fail(ex, subDirectory.FullName);
-						}
-					}
-				}
-				// Finally remove the folder itself. Without recursion a folder with subfolders is not empty.
+			DirectoryInfo directory = new DirectoryInfo(folder);
+			// A link given: the link goes, its target stays. A dangling one is removed as well.
+			if (IsLink(directory)) {
+				Msg.PrintMod("Deleting folder link:" + folder, ".folders", Msg.LogLevels.Verbose);
 				try {
-					Directory.Delete(folder);
+					Retry(() => DeleteLink(directory), new RetryBudget());
+					return true;
 				} catch (Exception ex) {
 					return Fail(ex, folder);
 				}
-			} else {
-				Msg.PrintMod("Folder to delete does not exists: "+folder, ".folders", Msg.LogLevels.Verbose);
 			}
-			return true;
+			if (!directory.Exists) {
+				Msg.PrintMod("Folder to delete does not exists: " + folder, ".folders", Msg.LogLevels.Verbose);
+				return true;
+			}
+			Msg.PrintMod("Deleting folder:" + folder, ".folders", Msg.LogLevels.Verbose);
+			// Without recursion a subfolder (or a link to one) makes it fail before anything is deleted
+			if (!DeleteSubFolders) {
+				try {
+					DirectoryInfo? sub = directory.EnumerateDirectories().FirstOrDefault();
+					if (sub != null)
+						return Fail(ErrorCode.InvalidArgument, "the folder has subfolders (" + sub.Name + ") and they are not to be deleted: nothing was deleted", folder);
+				} catch (Exception ex) {
+					return Fail(ex, folder);
+				}
+			}
+			DeleteRun run = new DeleteRun();
+			DeleteEntry(directory, run);
+			if (run.First == null)
+				return true;
+			string left = run.Left == 1 ? "1 entry was left" : run.Left + " entries were left";
+			LastError = new ApiError(run.First.Code, run.First.Message + " (" + left + ")", run.First.Source);
+			Msg.PrintWarningMod(LastError.ToString(), ".folders", Msg.LogLevels.Verbose);
+			return false;
 		}
 
+		/// <summary>
+		/// What a delete could not do: the first failure and how many entries were left.
+		/// </summary>
+		private sealed class DeleteRun {
+			public ApiError? First;
+			public int Left;
+			public RetryBudget Budget = new RetryBudget();
+		}
 
+		/// <summary>
+		/// Deletes one entry: a link as a link, a file, or a folder with everything in it. A failure is
+		/// recorded and the rest goes on; a folder that keeps an entry is left without trying it.
+		/// </summary>
+		private static void DeleteEntry(FileSystemInfo entry, DeleteRun run) {
+			try {
+				if (IsLink(entry)) {
+					Retry(() => DeleteLink(entry), run.Budget);
+					return;
+				}
+				if (entry is DirectoryInfo dir) {
+					// Cleared first: a read-only folder may refuse to give up its entries
+					ClearReadOnly(dir);
+					int before = run.Left;
+					foreach (FileSystemInfo child in dir.EnumerateFileSystemInfos().ToArray())
+						DeleteEntry(child, run);
+					if (run.Left > before) {
+						run.Left++;
+						return;
+					}
+					Retry(() => Directory.Delete(dir.FullName), run.Budget);
+				} else {
+					ClearReadOnly(entry);
+					Retry(() => File.Delete(entry.FullName), run.Budget);
+				}
+			} catch (Exception ex) {
+				run.Left++;
+				run.First ??= ApiError.From(ex, entry.FullName);
+			}
+		}
+
+		/// <summary>
+		/// True for a junction or a symbolic link, dangling or not: its target is never entered.
+		/// </summary>
+		internal static bool IsLink(FileSystemInfo info) {
+			try {
+				if (info.LinkTarget != null)
+					return true;
+				return info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint);
+			} catch (Exception) {
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// Removes a link itself. On Windows a link to a folder (a junction or a symbolic link) is removed
+		/// as a folder, which removes the link only; elsewhere a link is unlinked as a file.
+		/// </summary>
+		private static void DeleteLink(FileSystemInfo link) {
+			if (OperatingSystem.IsWindows() && link is DirectoryInfo)
+				Directory.Delete(link.FullName);
+			else
+				File.Delete(link.FullName);
+		}
+
+		/// <summary>
+		/// Clears the read-only attribute of a file or a folder that has it (never of a link: on Linux and
+		/// macOS that would change its target).
+		/// </summary>
+		internal static void ClearReadOnly(FileSystemInfo info) {
+			if (info.Attributes.HasFlag(FileAttributes.ReadOnly))
+				info.Attributes &= ~FileAttributes.ReadOnly;
+		}
+
+		/// <summary>Tries of a delete that fails because something is in use or not empty yet.</summary>
+		/// <summary>
+		/// The time a delete may spend waiting for entries in use, about two seconds for the whole call:
+		/// a tree whose entries fail for good (permissions) is not waited on entry after entry.
+		/// </summary>
+		internal sealed class RetryBudget {
+			public int Milliseconds = 2000;
+		}
+
+		/// <summary>
+		/// Runs a delete, and runs it again while it fails because a file is in use (an antivirus, the
+		/// indexer, a compiler server, a process that just ended) or a folder is not empty yet (the system
+		/// finishing the deletes inside it), the waits growing, while the budget lasts. An entry already
+		/// gone counts as deleted. The last failure is thrown.
+		/// </summary>
+		internal static void Retry(Action delete, RetryBudget budget) {
+			int wait = 20;
+			while (true) {
+				try {
+					delete();
+					return;
+				} catch (FileNotFoundException) {
+					return;
+				} catch (DirectoryNotFoundException) {
+					return;
+				} catch (IOException) when (budget.Milliseconds > 0) {
+				} catch (UnauthorizedAccessException) when (budget.Milliseconds > 0) {
+				}
+				int sleep = Math.Min(wait, budget.Milliseconds);
+				Thread.Sleep(sleep);
+				budget.Milliseconds -= sleep;
+				wait = Math.Min(wait * 2, 400);
+			}
+		}
 
 		#endregion
 

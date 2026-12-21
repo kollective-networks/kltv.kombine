@@ -54,6 +54,7 @@ int test(string[] args){
 	TestTar();
 	TestSafeExtract();
 	TestTarLinks();
+	TestDelete();
 
 	Folders.Delete(Sandbox, true);
 
@@ -73,7 +74,7 @@ int test(string[] args){
 /// Built in properties with the well known folders of a script run.
 /// </summary>
 void TestWellKnownFolders(){
-	Banner("[1/10] Well known folders");
+	Banner("[1/11] Well known folders");
 	Verify("CurrentWorkingFolder", Tail(CurrentWorkingFolder, 2), Unix(CurrentWorkingFolder).EndsWith("/examples/04.folders"), "a path ending in /examples/04.folders");
 	Verify("CurrentScriptFolder", Tail(CurrentScriptFolder, 2), Unix(CurrentScriptFolder) == Unix(CurrentWorkingFolder), "the working folder (scripts run in their own folder)");
 	string tool = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
@@ -86,7 +87,7 @@ void TestWellKnownFolders(){
 /// Forward search: the script folder and its subfolders, with or without a relative path.
 /// </summary>
 void TestSearch(){
-	Banner("[2/10] Forward file search");
+	Banner("[2/11] Forward file search");
 	string found = Folders.SearchForwardPath("src/file1.txt");
 	Verify("SearchForwardPath", Tail(found, 3), Unix(found).EndsWith("/folder1/src/file1.txt"), "a path ending in /folder1/src/file1.txt");
 	found = Folders.SearchForwardPath("file1.txt");
@@ -100,7 +101,7 @@ void TestSearch(){
 /// </summary>
 /// <param name="args">Action arguments, forwarded to the children.</param>
 void TestChildScripts(string[] args){
-	Banner("[3/10] Child scripts and backward search");
+	Banner("[3/11] Child scripts and backward search");
 	int code = Kombine("child/child.csx", "test", args, false);
 	Check("child.csx returned", code.ToString(), "0");
 	// The forward search on dispatch is disabled by default (-kforward): locate the script explicitly
@@ -115,7 +116,7 @@ void TestChildScripts(string[] args){
 /// File operations on the sandbox.
 /// </summary>
 void TestFiles(){
-	Banner("[4/10] File operations");
+	Banner("[4/11] File operations");
 	string folder = Sandbox + "/files";
 	Folders.Create(folder);
 	string file = folder + "/file.txt";
@@ -157,7 +158,7 @@ void TestFiles(){
 /// File operations on a missing file: the failure is reported in the return value.
 /// </summary>
 void TestMissingFiles(){
-	Banner("[5/10] File operations on a missing file (expected to fail)");
+	Banner("[5/11] File operations on a missing file (expected to fail)");
 	// Every failure is reported through the return value and Files.LastError, nothing is printed
 	string missing = Sandbox + "/files/missing.txt";
 	string target = Sandbox + "/files/target.txt";
@@ -189,7 +190,7 @@ void TestMissingFiles(){
 /// Folder operations on the sandbox, including the failing ones.
 /// </summary>
 void TestFolders(){
-	Banner("[6/10] Folder operations");
+	Banner("[6/11] Folder operations");
 	string root = Sandbox + "/folders";
 	string created = root + "/created/nested";
 	Check("Create nested", Show(Folders.Create(created)), "true");
@@ -215,9 +216,11 @@ void TestFolders(){
 	Check("Move source gone", Show(Folders.Exists(copied)), "false");
 	Check("Move onto existing", Show(Folders.Move(moved, flat)), "false");
 	Check("Move error", Folders.LastError.Code.ToString(), "AlreadyExists");
-	// Delete: a folder with subfolders needs the recursive flag
+	// Delete: a folder with subfolders needs the recursive flag, and without it nothing is deleted
+	Files.WriteTextFile(root + "/created/kept.txt", "kept");
 	Check("Delete not recursive", Show(Folders.Delete(root + "/created", false)), "false");
-	Check("Delete error", Folders.LastError.Code.ToString(), "IoError");
+	Check("Delete error", Folders.LastError.Code.ToString(), "InvalidArgument");
+	Check("nothing deleted", Show(Files.Exists(root + "/created/kept.txt")), "true");
 	Check("Delete recursive", Show(Folders.Delete(root + "/created", true)), "true");
 	Check("Delete gone", Show(Folders.Exists(root + "/created")), "false");
 	Check("Delete missing", Show(Folders.Delete(root + "/missing", true)), "true");
@@ -231,7 +234,7 @@ void TestFolders(){
 /// Zip compression: folders, several folders, single files, and the failing cases.
 /// </summary>
 void TestZip(){
-	Banner("[7/10] Zip compression");
+	Banner("[7/11] Zip compression");
 	string root = Sandbox + "/zip";
 	Folders.Create(root);
 	// The archive operations show a progress line (Compress.Progress, a bar by default): shown for the
@@ -271,7 +274,7 @@ void TestZip(){
 /// Tar compression with every supported type, xz extraction, and the failing cases.
 /// </summary>
 void TestTar(){
-	Banner("[8/10] Tar compression");
+	Banner("[8/11] Tar compression");
 	string root = Sandbox + "/tar";
 	Folders.Create(root);
 	// The progress line is silenced for the round trips and shown as dots for the several folders case below
@@ -327,7 +330,7 @@ void TestTar(){
 /// Safe extraction: entries trying to escape the destination folder (zip-slip) must be refused.
 /// </summary>
 void TestSafeExtract(){
-	Banner("[9/10] Safe extraction (path traversal entries are refused)");
+	Banner("[9/11] Safe extraction (path traversal entries are refused)");
 	string root = Sandbox + "/safe";
 	Folders.Create(root + "/out");
 	// A hand made tar with a benign entry and two entries trying to escape the destination folder
@@ -353,7 +356,7 @@ void TestSafeExtract(){
 /// leaves the destination folder is refused, and outside Windows the executable bit is restored.
 /// </summary>
 void TestTarLinks(){
-	Banner("[10/10] Tar links and permissions");
+	Banner("[10/11] Tar links and permissions");
 	string root = Sandbox + "/links";
 	Folders.Create(root);
 	// A hand made tar: a tool with the executable bit, a symbolic link to it, a hard link to it, a link
@@ -453,4 +456,97 @@ void TarPutString(byte[] header, int offset, int length, string value){
 void TarPutOctal(byte[] header, int offset, int length, long value){
 	TarPutString(header, offset, length - 1, Convert.ToString(value, 8).PadLeft(length - 1, '0'));
 	header[offset + length - 1] = 0;
+}
+
+/// <summary>
+/// Deletes the system resists: read-only files and folders, links to folders outside the tree (never
+/// followed), files in use for a moment (retried) or for good (reported by name, the rest deleted).
+/// </summary>
+void TestDelete(){
+	Banner("[11/11] Deleting what resists");
+	string root = Sandbox + "/delete";
+	// Read-only files and folders, the folder given included
+	string ro = root + "/readonly";
+	Folders.Create(ro + "/sub");
+	Files.WriteTextFile(ro + "/a.txt", "a");
+	Files.WriteTextFile(ro + "/sub/b.txt", "b");
+	foreach (string entry in new[] { ro + "/a.txt", ro + "/sub/b.txt", ro + "/sub", ro })
+		ReadOnly(entry);
+	Check("read-only tree", Show(Folders.Delete(ro, true)) + ", gone " + Show(!Folders.Exists(ro)), "true, gone true");
+	Files.WriteTextFile(root + "/single.txt", "single");
+	ReadOnly(root + "/single.txt");
+	Check("Files.Delete read-only", Show(Files.Delete(root + "/single.txt")) + ", gone " + Show(!Files.Exists(root + "/single.txt")), "true, gone true");
+	// Links to a folder outside the tree: the link goes, what it points to stays
+	string outside = root + "/outside";
+	Folders.Create(outside);
+	Files.WriteTextFile(outside + "/keep.txt", "keep");
+	string tree = root + "/tree";
+	Folders.Create(tree);
+	Files.WriteTextFile(tree + "/own.txt", "own");
+	if (!MakeFolderLink(tree + "/link", outside) || !MakeFolderLink(tree + "/up", root)) {
+		Check("folder links", "cannot be made here, skipped", "cannot be made here, skipped");
+	} else {
+		Check("link inside the tree", Show(Folders.Delete(tree, true)) + ", gone " + Show(!Folders.Exists(tree)), "true, gone true");
+		Check("its target kept", Show(Files.Exists(outside + "/keep.txt")), "true");
+		Check("link to an ancestor", Show(Folders.Exists(root)), "true");
+		Check("link given", Show(MakeFolderLink(root + "/given", outside) && Folders.Delete(root + "/given", true)) + ", gone " + Show(!IsLink(root + "/given")), "true, gone true");
+		Check("its target kept", Show(Files.Exists(outside + "/keep.txt")), "true");
+		Folders.Create(root + "/target");
+		MakeFolderLink(root + "/dangling", root + "/target");
+		Folders.Delete(root + "/target");
+		Check("dangling link", Show(Folders.Delete(root + "/dangling")) + ", gone " + Show(!IsLink(root + "/dangling")), "true, gone true");
+	}
+	// A file in use for a moment: released during the retries, then deleted
+	string busy = root + "/busy";
+	Folders.Create(busy);
+	Files.WriteTextFile(busy + "/held.txt", "held");
+	FileStream briefly = new FileStream(busy + "/held.txt", FileMode.Open, FileAccess.Read, FileShare.Read);
+	System.Threading.Tasks.Task release = System.Threading.Tasks.Task.Delay(300).ContinueWith(_ => briefly.Dispose());
+	Check("in use for a moment", Show(Folders.Delete(busy, true)) + ", gone " + Show(!Folders.Exists(busy)), "true, gone true");
+	release.Wait();
+	// A file in use for good (Windows locks open files): named, and everything else deleted
+	if (!Host.IsWindows()) {
+		Check("in use for good", "open files do not lock here, skipped", "open files do not lock here, skipped");
+	} else {
+		Folders.Create(busy);
+		Files.WriteTextFile(busy + "/held.txt", "held");
+		Files.WriteTextFile(busy + "/free.txt", "free");
+		bool deleted;
+		using (FileStream hold = new FileStream(busy + "/held.txt", FileMode.Open, FileAccess.Read, FileShare.Read))
+			deleted = Folders.Delete(busy, true);
+		Check("in use for good", Show(deleted) + ", " + Folders.LastError.Code, "false, IoError");
+		Check("names the file, counts the rest", Show(Folders.LastError.Source.EndsWith("held.txt")) + ", " + Show(Folders.LastError.Message.Contains("2 entries were left")), "true, true");
+		Check("the rest deleted", Show(!Files.Exists(busy + "/free.txt")), "true");
+	}
+	Check("clean up", Show(Folders.Delete(root, true)) + ", gone " + Show(!Folders.Exists(root)), "true, gone true");
+	EndBanner();
+}
+
+/// <summary>
+/// Makes a link to a folder: a junction on Windows, which needs no privilege, a symbolic link elsewhere.
+/// </summary>
+/// <returns>False when the system refused it.</returns>
+bool MakeFolderLink(string link, string target){
+	try {
+		if (Host.IsWindows())
+			return Exec("cmd.exe", new string[] { "/c", "mklink", "/J", link.Replace('/', '\\'), target.Replace('/', '\\') }) == 0;
+		Directory.CreateSymbolicLink(link, target);
+		return true;
+	} catch (Exception) {
+		return false;
+	}
+}
+
+/// <summary>
+/// True when a link (dangling or not) is at the path. The Kombine API has no call for it.
+/// </summary>
+bool IsLink(string path){
+	return new DirectoryInfo(path).LinkTarget != null;
+}
+
+/// <summary>
+/// Sets the read-only attribute of a file or a folder. The Kombine API has no call for attributes.
+/// </summary>
+void ReadOnly(string path){
+	File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
 }

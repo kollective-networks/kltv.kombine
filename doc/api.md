@@ -534,7 +534,7 @@ strings work as well. Failures are reported in the return value and in `LastErro
 | `long GetModifiedTime(KValue Filename)` | Modification time of the file (Unix timestamp, UTC, seconds), or `0` if the file does not exist. |
 | `bool Rename(KValue oldFilename, KValue newFilename)` | Renames a file. |
 | `bool Move(KValue oldFilename, KValue newFilename)` | Moves a file (same operation as `Rename`). |
-| `bool Delete(KValue Filename)` | Deletes a file. Returns false if it does not exist. |
+| `bool Delete(KValue Filename)` | Deletes a file. Returns false if it does not exist. A read-only file is cleared first, a file still in use is retried for about two seconds, and a symbolic link is deleted as a link (its target stays). |
 | `long GetFileSize(KValue Filename)` | Size of the file in bytes, or `-1` if invalid. |
 | `bool SetExecutable(KValue Filename, bool executable = true)` | Sets (or clears, with `false`) the executable bits of a file for the user, the group and the others: what a downloaded or copied tool needs to run on Linux and macOS. Nothing to do on Windows, where it returns true. `NotFound` for a missing file. |
 | `bool Copy(KValue source, KValue destination, bool newerOnly = true)` | Copies a file, overwriting the destination if it exists. With `newerOnly` (default) the copy is skipped — and `true` returned — when the destination is newer than the source. |
@@ -567,7 +567,7 @@ well-known folders of a script run.
 | `bool Exists(KValue folder)` | Returns true if the folder exists. |
 | `bool Create(KValue folder)` / `Create(string folder)` | Creates a folder (including intermediate folders). |
 | `bool Create(KList folders)` / `Create(string[] folders)` | Creates a list of folders. Returns false if any of them failed. |
-| `bool Delete(KValue folder, bool recurse = false)` / `Delete(string folder, bool recurse = false)` | Deletes a folder, optionally including its subfolders. |
+| `bool Delete(KValue folder, bool recurse = false)` / `Delete(string folder, bool recurse = false)` | Deletes a folder, optionally including its subfolders. See below. |
 | `bool Delete(KList folders, bool recurse = false)` | Deletes a list of folders. |
 | `bool Move(KValue src, KValue dst)` | Moves a folder. |
 | `bool Copy(string Source, string Target, CopyOptions Options = Default, string FileMask = "*.*")` | Copies a folder with options (see below), optionally filtering files with a mask. With `ShowProgress` it prints `Copying <folder>: <progress> n/total done` (or `failed`) through `Folders.Progress`: the items are counted first, and every processed file advances the progress, also the ones skipped as unchanged. |
@@ -577,6 +577,18 @@ well-known folders of a script run.
 | `bool CurrentFolderPop()` | Pops a folder from the stack and makes it current. Returns false when the stack is empty or the folder is gone. |
 | `KValue SearchBackPath(string filename)` | Searches for a filename walking **up** from the script folder (or working folder). Returns the full path or empty. |
 | `string SearchForwardPath(string filename)` | Searches for a filename in the script folder (or working folder) and its subfolders. Returns the full path or empty. |
+
+`Delete` deletes what the system resists, and nothing outside the folder:
+
+- A junction or a symbolic link, the folder given or any entry inside it, is removed as a link and
+  never followed: what it points to is left as it is. A dangling link is removed too.
+- Read-only files and folders, the folder given included, are cleared first.
+- A file still in use (an antivirus, the indexer, a compiler server, a process that just ended), or
+  a folder not empty yet while the system finishes the deletes inside it, is retried: about two
+  seconds in all for the call, the waits growing.
+- Without `recurse`, a folder with subfolders fails with `InvalidArgument` before anything is deleted.
+- When an entry cannot be deleted the rest is deleted anyway; the call returns false and
+  `LastError` names the first entry that failed and says how many were left.
 
 **`Folders.CopyOptions`** (combinable flags): `Default`, `IncludeSubFolders`,
 `OnlyModifiedFiles`, `ShowProgress` (progress line through `Folders.Progress`), `OnlyFolders`,

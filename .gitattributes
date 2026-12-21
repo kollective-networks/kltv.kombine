@@ -1,0 +1,19 @@
+# Text files are stored and checked out with LF line ends on every platform,
+# whatever the editor or core.autocrlf says. Git detects binaries on its own;
+# the usual ones are declared below so they are never touched.
+* text=auto eol=lf
+
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.gz   binary
+*.xz   binary
+*.zip  binary
+*.7z   binary
+*.dll  binary
+*.exe  binary
+*.so   binary
+*.a    binary
+*.lib  binary
+*.obj  binary
+*.o    binary

@@ -1,30 +1,21 @@
-## [1.7.26474706]
-
-### Features
-
-- `Tool.Input`, `KeepInputOpen`, `OnStart`, `OnOutput` and `Tool.ToolInput`, and an `input` parameter on `Exec`: a script feeds the standard input of any program it launches, or drives it from what the program prints, sync or async. See doc/api.md, Tool
-
-- `GenVersionBuildNumber(int year = 24)`: the year of the prefix can be given (its last two digits); without it the prefix stays 24. See doc/api.md, Global functions
-
-### Bugfixes
-
-- Clang extension: a resource is compiled with the `IncludeDirs`, the `Defines` and the `ProcessFile` arguments, as a C or C++ unit; a `.rc` including a header from an include folder or using a define of the build failed
-- A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs
-- Linux and macOS: the cache no longer lands in `kombine/cache` of the working folder when the user has no `.config` folder: the folder is created, and with no home at all mkb stops with an error instead of using the working folder
-- Windows: a shell whose working folder has a lower case drive letter (`c:\`, as VS Code starts its terminals) no longer compiles the scripts and builds the clang outputs again after one with `C:\`, and back. See doc/execution.md, The cache, and doc/extensions/clang.md, Up to date checks
-
-## [Unreleased]
+## [unreleased]
 
 ### Features
 
 - `KombineCapture()`: runs a child script with its output kept instead of shown, and returns a `KombineRun` with the exit code, the error and what the child printed (as text, and message by message); `Print()` shows it all as `Kombine()` would have, the whole failure reason included. It never aborts the caller. The progress reporters do not draw while it runs. It replaces the `Console.Out` redirections scripts wrote to keep a build quiet, which lost the reason of a child's failure and could leave the console redirected. `Kombine()` is unchanged. See doc/api.md, Quiet child runs
+- `Share.SetScoped`: shares an object (`ICloneable`) scoped to the script and its children, replacing the one the script had; every child script receives its own copy when it starts. See doc/api.md, Share
+- `Tool.Input`, `KeepInputOpen`, `OnStart`, `OnOutput` and `Tool.ToolInput`, and an `input` parameter on `Exec`: a script feeds the standard input of any program it launches, or drives it from what the program prints, sync or async. See doc/api.md, Tool
+- `GenVersionBuildNumber(int year = 24)`: the year of the prefix can be given (its last two digits); without it the prefix stays 24. See doc/api.md, Global functions
 - Clang extension: `ClangOptions.WholeLibraries`, static archives linked whole, so the objects nothing references (the ones that only register themselves) are kept. Each is found in `LibraryDirs` or by its path, and is an input of the link: an archive made again links again, where switches such as `-Wl,--whole-archive` in `SwitchesLD` were never inputs. The switch follows the target of the driver (`--whole-archive` for ELF and MinGW, `/WHOLEARCHIVE` for MSVC, `-force_load` for Apple). An empty list changes nothing in the command of a link. See doc/extensions/clang.md
 
 ### Bugfixes
 
-- Clang extension: the defaults of `SetAsDefault()` are a stack, one level per script. A child script receives its own copy of its parent's defaults; what it sets or changes reaches the child scripts it starts and never its parent, and is gone when it returns, whether it succeeded, failed or aborted. Before, a child's `SetAsDefault()` was ignored once a parent had set the defaults, so a project built inside another one had to lend its own to the parent's object and give them back by hand, and a failure in between left them in the parent. Those workarounds still work and can be removed. The compile database and `Clang.Status` stay one for the run. See doc/extensions/clang.md
 - `Kombine()`: when a child fails and the caller aborts (`exitonerror`, the default), the child's whole reason is printed under the abort line. Only its first line was, so a child that did not compile showed "Errors found compiling the script: X" without the compiler errors, and unresolved references or versions required lost their details; they were only in `Engine.LastError` and at verbose level. With `exitonerror` false nothing changes: the caller reads `Engine.LastError`. See doc/api.md
-- `Share.SetScoped`: shares an object (`ICloneable`) scoped to the script and its children, replacing the one the script had; every child script receives its own copy when it starts. See doc/api.md, Share
+- A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs
+- Linux and macOS: the cache no longer lands in `kombine/cache` of the working folder when the user has no `.config` folder: the folder is created, and with no home at all mkb stops with an error instead of using the working folder
+- Windows: a shell whose working folder has a lower case drive letter (`c:\`, as VS Code starts its terminals) no longer compiles the scripts and builds the clang outputs again after one with `C:\`, and back. See doc/execution.md, The cache, and doc/extensions/clang.md, Up to date checks
+- Clang extension: a resource is compiled with the `IncludeDirs`, the `Defines` and the `ProcessFile` arguments, as a C or C++ unit; a `.rc` including a header from an include folder or using a define of the build failed
+- Clang extension: the defaults of `SetAsDefault()` are a stack, one level per script. A child script receives its own copy of its parent's defaults; what it sets or changes reaches the child scripts it starts and never its parent, and is gone when it returns, whether it succeeded, failed or aborted. Before, a child's `SetAsDefault()` was ignored once a parent had set the defaults, so a project built inside another one had to lend its own to the parent's object and give them back by hand, and a failure in between left them in the parent. Those workarounds still work and can be removed. The compile database and `Clang.Status` stay one for the run. See doc/extensions/clang.md
 
 ## [1.7.24438319]
 

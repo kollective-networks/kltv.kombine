@@ -248,6 +248,23 @@ namespace Kltv.Kombine.Api {
 		}
 
 		/// <summary>
+		/// True when the path is a junction or a symbolic link, to a file or to a folder, dangling or not.
+		/// Only the last element of the path is looked at, and its target is never entered. A path that
+		/// does not exist, or one that cannot be read, is no link: false.
+		/// </summary>
+		/// <param name="Path">File or folder to check. A trailing separator is ignored.</param>
+		/// <returns>True for a link, false otherwise.</returns>
+		public static bool IsLink(KValue Path) {
+			string path = Path;
+			if (string.IsNullOrEmpty(path))
+				return false;
+			// A trailing separator would make the system look through a link to the folder it points to
+			path = System.IO.Path.TrimEndingDirectorySeparator(path);
+			FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+			return IsLink(info);
+		}
+
+		/// <summary>
 		/// True for a junction or a symbolic link, dangling or not: its target is never entered.
 		/// </summary>
 		internal static bool IsLink(FileSystemInfo info) {
@@ -293,18 +310,23 @@ namespace Kltv.Kombine.Api {
 		/// Runs a delete, and runs it again while it fails because a file is in use (an antivirus, the
 		/// indexer, a compiler server, a process that just ended) or a folder is not empty yet (the system
 		/// finishing the deletes inside it), the waits growing, while the budget lasts. An entry already
-		/// gone counts as deleted. The last failure is thrown.
+		/// gone counts as deleted, unless goneIsDone is false (a move: a missing file is a failure). The
+		/// last failure is thrown.
 		/// </summary>
-		internal static void Retry(Action delete, RetryBudget budget) {
+		internal static void Retry(Action delete, RetryBudget budget, bool goneIsDone = true) {
 			int wait = 20;
 			while (true) {
 				try {
 					delete();
 					return;
+				} catch (FileNotFoundException) when (goneIsDone) {
+					return;
+				} catch (DirectoryNotFoundException) when (goneIsDone) {
+					return;
 				} catch (FileNotFoundException) {
-					return;
+					throw;
 				} catch (DirectoryNotFoundException) {
-					return;
+					throw;
 				} catch (IOException) when (budget.Milliseconds > 0) {
 				} catch (UnauthorizedAccessException) when (budget.Milliseconds > 0) {
 				}

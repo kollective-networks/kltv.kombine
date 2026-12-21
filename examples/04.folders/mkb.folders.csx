@@ -138,6 +138,14 @@ void TestFiles(){
 	string moved = folder + "/moved.txt";
 	Check("Move", Show(Files.Move(copy, moved)), "true");
 	Check("Move source gone", Show(Files.Exists(copy)), "false");
+	// A move over an existing file: refused unless overwrite is given, then done in one step, read-only or not
+	string next = folder + "/next.txt";
+	Files.WriteTextFile(next, "the new content");
+	Check("Move over a file", Show(Files.Move(next, moved)), "false");
+	Check("Move over a file error", Files.LastError.Code.ToString(), "AlreadyExists");
+	ReadOnly(moved);
+	Check("Move overwrite read-only", Show(Files.Move(next, moved, true)) + " " + Quote(Files.ReadTextFile(moved)), "true \"the new content\"");
+	Check("Move overwrite source gone", Show(Files.Exists(next)), "false");
 	// Compare checks the size by default, the contents only when requested
 	string other = folder + "/other.txt";
 	Files.WriteTextFile(other, "This is my rifle, is my wife");
@@ -490,12 +498,14 @@ void TestDelete(){
 		Check("link inside the tree", Show(Folders.Delete(tree, true)) + ", gone " + Show(!Folders.Exists(tree)), "true, gone true");
 		Check("its target kept", Show(Files.Exists(outside + "/keep.txt")), "true");
 		Check("link to an ancestor", Show(Folders.Exists(root)), "true");
-		Check("link given", Show(MakeFolderLink(root + "/given", outside) && Folders.Delete(root + "/given", true)) + ", gone " + Show(!IsLink(root + "/given")), "true, gone true");
+		Check("Folders.IsLink", Show(MakeFolderLink(root + "/given", outside) && Folders.IsLink(root + "/given")) + " " + Show(Folders.IsLink(root + "/given/")) + " " + Show(Folders.IsLink(outside)) + " " + Show(Folders.IsLink(outside + "/keep.txt")), "true true false false");
+		Check("link given", Show(Folders.Delete(root + "/given", true)) + ", gone " + Show(!Folders.IsLink(root + "/given")), "true, gone true");
 		Check("its target kept", Show(Files.Exists(outside + "/keep.txt")), "true");
 		Folders.Create(root + "/target");
 		MakeFolderLink(root + "/dangling", root + "/target");
 		Folders.Delete(root + "/target");
-		Check("dangling link", Show(Folders.Delete(root + "/dangling")) + ", gone " + Show(!IsLink(root + "/dangling")), "true, gone true");
+		Check("Folders.IsLink dangling", Show(Folders.IsLink(root + "/dangling")), "true");
+		Check("dangling link", Show(Folders.Delete(root + "/dangling")) + ", gone " + Show(!Folders.IsLink(root + "/dangling")), "true, gone true");
 	}
 	// A file in use for a moment: released during the retries, then deleted
 	string busy = root + "/busy";
@@ -579,12 +589,6 @@ bool MakeFolderLink(string link, string target){
 	}
 }
 
-/// <summary>
-/// True when a link (dangling or not) is at the path. The Kombine API has no call for it.
-/// </summary>
-bool IsLink(string path){
-	return new DirectoryInfo(path).LinkTarget != null;
-}
 
 /// <summary>
 /// Sets the read-only attribute of a file or a folder. The Kombine API has no call for attributes.

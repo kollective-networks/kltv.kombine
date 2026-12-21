@@ -532,14 +532,13 @@ strings work as well. Failures are reported in the return value and in `LastErro
 | `KValue ReadTextFile(KValue Filename, bool ExitIfError = false)` | Reads a text file into a `KValue`. With `ExitIfError` the script aborts if the file is missing or unreadable. |
 | `bool WriteTextFile(KValue Filename, KValue Contents, bool ExitIfError = false)` | Writes a text file with the given contents. |
 | `long GetModifiedTime(KValue Filename)` | Modification time of the file (Unix timestamp, UTC, seconds), or `0` if the file does not exist. |
-| `bool Rename(KValue oldFilename, KValue newFilename)` | Renames a file. |
-| `bool Move(KValue oldFilename, KValue newFilename)` | Moves a file (same operation as `Rename`). |
+| `bool Rename(KValue oldFilename, KValue newFilename, bool overwrite = false)` | Renames a file. `AlreadyExists` when the destination exists, unless `overwrite`: then the destination is replaced in one step (on the same volume a reader sees the old file or the new one, never a part of it), cleared first when read-only and retried for about two seconds while in use. Write a temporary file next to a file and rename it over the file to write it safely. |
+| `bool Move(KValue oldFilename, KValue newFilename, bool overwrite = false)` | Moves a file (same operation as `Rename`). |
 | `bool Delete(KValue Filename)` | Deletes a file. Returns false if it does not exist. A read-only file is cleared first, a file still in use is retried for about two seconds, and a symbolic link is deleted as a link (its target stays). |
 | `long GetFileSize(KValue Filename)` | Size of the file in bytes, or `-1` if invalid. |
 | `bool SetExecutable(KValue Filename, bool executable = true)` | Sets (or clears, with `false`) the executable bits of a file for the user, the group and the others: what a downloaded or copied tool needs to run on Linux and macOS. Nothing to do on Windows, where it returns true. `NotFound` for a missing file. |
 | `bool Copy(KValue source, KValue destination, bool newerOnly = true)` | Copies a file, overwriting the destination if it exists. With `newerOnly` (default) the copy is skipped — and `true` returned — when the destination is newer than the source. |
 | `bool Compare(KValue first, KValue second, CompareOptions Options = CompareSize)` | Compares two files. Size is always compared; add `CompareTime` and/or `CompareContents` for stricter checks. Returns true if the files are equal. On false, `LastError` is `Different` with what differed in the message, or `NotFound` naming the missing file. |
-
 | `string Hash(KValue Filename, HashAlgorithm Algorithm = Sha256)` | The hash of a file as lower case hex, read in blocks. Empty on failure, with `LastError` (`NotFound`, `IoError`, `AccessDenied`). |
 | `bool Verify(KValue Filename, string Expected, HashAlgorithm Algorithm = Sha256, bool DeleteIfDifferent = false, bool ExitIfError = false)` | Checks a file against the hash expected of it. False with `LastError` `Different` (both hashes in the message) on a mismatch, `InvalidArgument` when the expected value is empty or not a hash of the algorithm, `NotFound` when the file is missing. `DeleteIfDifferent` deletes the file on a mismatch; `ExitIfError` aborts the script with the reason. |
 
@@ -591,6 +590,7 @@ well-known folders of a script run.
 | `bool Delete(KValue folder, bool recurse = false)` / `Delete(string folder, bool recurse = false)` | Deletes a folder, optionally including its subfolders. See below. |
 | `bool Delete(KList folders, bool recurse = false)` | Deletes a list of folders. |
 | `bool Move(KValue src, KValue dst)` | Moves a folder. |
+| `bool IsLink(KValue Path)` | True when the path is a junction or a symbolic link, to a file or a folder, dangling or not. Only the last element is looked at (a trailing separator is ignored), and the link is never followed. False for a path that does not exist. |
 | `bool Copy(string Source, string Target, CopyOptions Options = Default, string FileMask = "*.*")` | Copies a folder with options (see below), optionally filtering files with a mask. With `ShowProgress` it prints `Copying <folder>: <progress> n/total done` (or `failed`) through `Folders.Progress`: the items are counted first, and every processed file advances the progress, also the ones skipped as unchanged. |
 | `bool SetCurrentFolder(string CWD, bool PushCurrent = true)` | Sets the working folder; by default the previous one is pushed onto the folder stack. Returns false, with `LastError`, when the folder is empty or does not exist. |
 | `string GetCurrentFolder()` | Returns the current working folder. |

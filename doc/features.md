@@ -291,7 +291,7 @@ Reusable build scripts shipped in the [extensions](../extensions/) folder — se
 | :heavy_check_mark: | bin2cpp: embed binary files into C++ sources, generated again by content |
 | :heavy_check_mark: | bin2obj: embed binary files into COFF, ELF and Mach-O object files, the format and the machine of the host by default or set, generated again by content, reproducible objects |
 | :heavy_check_mark: | env.win.msvc: the environment of MSVC on Windows from what is installed (several sources, never vswhere alone), requirements per option, the variables composed without vcvarsall, cleared and restored |
-| :heavy_check_mark: | modder: apply and verify modifications over third-party sources |
+| :heavy_check_mark: | modder: apply and verify modifications over third-party sources; remove them with the dates kept, a journal for interrupted runs, atomic writes and no write through a link |
 | :heavy_check_mark: | dotnet.doc: convert C# XML documentation to Markdown |
 
 [Back to the readme](../readme.md)

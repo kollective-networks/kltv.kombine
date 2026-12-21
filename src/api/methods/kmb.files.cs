@@ -108,18 +108,29 @@ namespace Kltv.Kombine.Api {
 
 		/// <summary>
 		/// Renames a file.
+		/// With overwrite, an existing destination is replaced in one step: on the same volume a reader
+		/// sees either the old file or the new one, never a part of it. That is how a file is written
+		/// safely: write a temporary file next to it, then rename it over the file. A read-only
+		/// destination is cleared first, and a destination still in use is retried for about two seconds.
 		/// </summary>
 		/// <param name="oldFilename">The current name of the file.</param>
 		/// <param name="newFilename">The new name for the file.</param>
+		/// <param name="overwrite">Replace the destination when it exists, default false.</param>
 		/// <returns>True if the file was successfully renamed, false otherwise (see LastError).</returns>
-		static public bool Rename(KValue oldFilename, KValue newFilename) {
+		static public bool Rename(KValue oldFilename, KValue newFilename, bool overwrite = false) {
 			LastError = ApiError.None;
 			if (!FSAPI.FileExists(oldFilename))
 				return Fail(ErrorCode.NotFound, "The file to rename does not exist", oldFilename);
-			if (FSAPI.FileExists(newFilename))
+			bool exists = FSAPI.FileExists(newFilename);
+			if (exists && !overwrite)
 				return Fail(ErrorCode.AlreadyExists, "The destination file already exists", newFilename);
 			try {
-				File.Move(oldFilename, newFilename);
+				if (exists) {
+					FileInfo destination = new FileInfo(newFilename);
+					if (!Folders.IsLink(destination))
+						Folders.ClearReadOnly(destination);
+				}
+				Folders.Retry(() => File.Move(oldFilename, newFilename, overwrite), new Folders.RetryBudget(), false);
 				return true;
 			} catch (Exception ex) {
 				return Fail(ex, oldFilename);
@@ -128,12 +139,14 @@ namespace Kltv.Kombine.Api {
 
 		/// <summary>
 		/// Move a file from one location to another.
+		/// With overwrite, an existing destination is replaced in one step (see Rename).
 		/// </summary>
 		/// <param name="oldFilename">Current filename.</param>
 		/// <param name="newFilename">New filename and location.</param>
+		/// <param name="overwrite">Replace the destination when it exists, default false.</param>
 		/// <returns>True if okey, false othewise (see LastError).</returns>
-		static public bool Move(KValue oldFilename, KValue newFilename) {
-			return Rename(oldFilename, newFilename);
+		static public bool Move(KValue oldFilename, KValue newFilename, bool overwrite = false) {
+			return Rename(oldFilename, newFilename, overwrite);
 		}
 
 		/// <summary>

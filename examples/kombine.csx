@@ -120,6 +120,11 @@ int extensions(string[] args){
 	Msg.Print("----------------------------------------------------------");
 
 	Msg.Print("");
+	Msg.Print("Testing: modder");
+	Run("modder", "06.extensions/03.modder/mkb.ext.modder.csx", "test", args);
+	Msg.Print("----------------------------------------------------------");
+
+	Msg.Print("");
 	Msg.Print("Testing: Bin2cpp");
 	Run("bin2cpp", "06.extensions/04.bin2cpp/mkb.ext.bin2cpp.csx", "test", args);
 	Run("bin2cpp", "06.extensions/04.bin2cpp/mkb.ext.bin2cpp.csx", "build", args);

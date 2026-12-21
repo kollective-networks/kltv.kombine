@@ -4,19 +4,69 @@
 
 	(C)Kollective Networks 2022
 
+	The release, one action in stages:
+
+		mkb release                 the public release: checks, tests, packages, the changelog dated,
+		                            the release commit tagged and pushed, the GitHub release published,
+		                            the next unreleased section opened
+		mkb release internal        a version for internal use: the packages with a new version, and
+		                            nothing committed, tagged, pushed or published
+		mkb release check           the checks of the public release only, nothing built or changed
+		mkb release skiptests       the public release without the smoke tests
+		mkb release restart         discards a public release in progress and starts a new one
+
+	Every stage of the public release can be run again: a failure after the packages are built is
+	finished by running "mkb release" again, with the same version and without building again.
+
 ---------------------------------------------------------------------------------------------------------*/
 
 //
 #load "extensions/github.csx"
+#load "extensions/git.csx"
 
 
 // Remember, this is just used for intellisense, nothing else
 #r "out/bin/win-x64/debug/mkb.dll"
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Kltv.Kombine.Api;
 using Kltv.Kombine.Types;
 using static Kltv.Kombine.Api.Statics;
 using static Kltv.Kombine.Api.Tool;
 
+/// <summary>
+/// The platforms of a release: the runtime, the name printed, the tool published, and the debug
+/// (unpacked) and single file packages, a .zip name making a zip and any other a tar.gz.
+/// </summary>
+(string Rid, string Name, string Tool, string Debug, string Single)[] Targets = new[] {
+	("win-x64", "Windows", "mkb.exe", "kombine.debug.win.zip", "kombine.win.zip"),
+	("linux-x64", "Linux", "mkb", "kombine.debug.lnx.tar.gz", "kombine.lnx.tar.gz"),
+	("osx-x64", "MacOS", "mkb", "kombine.debug.osx.tar.gz", "kombine.osx.tar.gz"),
+};
+
+/// <summary>Where the packages, the version file and the state of a release go.</summary>
+string PackageFolder = "out/pkg/";
+
+/// <summary>The packages of a release, in the order they are uploaded: the reference assembly, then each platform.</summary>
+string[] Packages() {
+	List<string> list = new List<string> { PackageFolder + "kombine.ref.zip" };
+	foreach (var t in Targets) {
+		list.Add(PackageFolder + t.Debug);
+		list.Add(PackageFolder + t.Single);
+	}
+	return list.ToArray();
+}
+
+/// <summary>The version of the last packages built, public or internal.</summary>
+string VersionFile { get { return PackageFolder + "version.txt"; } }
+
+/// <summary>The version of a public release whose packages are built and which is not finished yet.</summary>
+string StateFile { get { return PackageFolder + "release.state"; } }
+
+/// <summary>The heading of the changes not released yet, at the top of changelog.md.</summary>
+const string Unreleased = "## [unreleased]";
 
 /// <summary>
 /// Default action. Prints the usage help with the available actions.
@@ -27,11 +77,14 @@ int help(string[] args){
 	Msg.Print("");
 	Msg.Print("Kombine Build & Publishing Script");
 	Msg.Print("");
-	Msg.Print("Usage: mkb publish (builds and create packages)");
-	Msg.Print("       mkb release (push the release to github)");
-	Msg.Print("       mkb build (just build for the current system in debug mode)");
-	Msg.Print("       mkb test (runs the full unit tests)");
-	Msg.Print("       mkb smoke (runs the light engine smoke tests)");
+	Msg.Print("Usage: mkb release            (public release: checks, tests, packages, changelog, commit, tag, push, GitHub release)");
+	Msg.Print("       mkb release internal   (packages with a new version for internal use: nothing committed or published)");
+	Msg.Print("       mkb release check      (the checks of the public release only)");
+	Msg.Print("       mkb release skiptests  (public release without the smoke tests)");
+	Msg.Print("       mkb release restart    (discard a public release in progress and start again)");
+	Msg.Print("       mkb build              (just build for the current system in debug mode)");
+	Msg.Print("       mkb test               (runs the full unit tests)");
+	Msg.Print("       mkb smoke              (runs the light engine smoke tests)");
 	Msg.Print("");
 	return 0;
 }
@@ -74,81 +127,212 @@ int build(string[] args){
 	return ExitCode;
 }
 
-// Other options to take into consideration
-// -p:PublishReadyToRun=true
-// -p:PublishSingleFile=true -p:PublishReadyToRun=true
-// -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=true
+// ------------------------------------------------------------------------------------------------
+// The release
+// ------------------------------------------------------------------------------------------------
 
 /// <summary>
-/// Builds all the different packages for the tool.
-/// Generates the version number, builds release binaries for Windows, Linux and MacOS
-/// (both unpacked and single file, self-contained) and compresses them into out/pkg/, every package with the
-/// shipped extensions in extensions/ beside the tool.
-/// Run this before the "release" action.
+/// Makes a release: the public one by default, an internal one with "internal". See the header of
+/// the file for the options. Every failure aborts the script with its reason, and src/version.cs is
+/// always left with its placeholder.
 /// </summary>
-/// <param name="args">Action arguments. Not used.</param>
-/// <returns>Zero on success, otherwise the exit code of the failed build step.</returns>
-int publish(string[] args){
-	int ExitCode;
-
-	// Apply the version number
-	// ------------------------------------------------------------------------------------------
-	ApplyVersionNumber();
-	Folders.SetCurrentFolder(CurrentScriptFolder+"/src/",true);
-	// Windows
-	// ------------------------------------------------------------------------------------------
-	Msg.Print("Building for Windows");
-	ExitCode = Exec("dotnet","build -c Release -r win-x64",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("Creating output folder.");
-	Folders.Create("../out/pkg");
-	Msg.Print("Compress the reference assembly");
-	Compress.Zip.CompressFile("../out/bin/win-x64/release/ref/mkb.dll","../out/pkg/kombine.ref.zip");
-	Msg.Print("[Windows] Compress the unpacked tool");
-	Compress.Zip.CompressFolder("../out/bin/win-x64/release/","../out/pkg/kombine.debug.win.zip",true,false);
-	// Generate the single file package
-	Msg.Print("[Windows] Generate the single file tool");
-	ExitCode = Exec("dotnet","publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained true",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("[Windows] Compress the single file tool and the extensions");
-	PackTool("win-x64", "mkb.exe", "../out/pkg/kombine.win.zip");
-	// Linux
-	// ------------------------------------------------------------------------------------------
-	Msg.Print("Building for Linux");
-	ExitCode = Exec("dotnet","build -c Release -r linux-x64",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("[Linux] Compress the unpacked tool");
-	Compress.Tar.CompressFolder("../out/bin/linux-x64/release/","../out/pkg/kombine.debug.lnx.tar.gz",true,true);
-	// Generate the single file package
-	Msg.Print("[Linux] Generate the single file tool");
-	ExitCode = Exec("dotnet","publish -c Release -r linux-x64 -p:PublishSingleFile=true --self-contained true",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("[Linux] Compress the single file tool and the extensions");
-	PackTool("linux-x64", "mkb", "../out/pkg/kombine.lnx.tar.gz");
-	// OSX
-	// ------------------------------------------------------------------------------------------
-	Msg.Print("Building for Mac OSX");
-	ExitCode = Exec("dotnet","build -c Release -r osx-x64",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("[MacOS] Compress the unpacked tool");
-	Compress.Tar.CompressFolder("../out/bin/osx-x64/release/","../out/pkg/kombine.debug.osx.tar.gz",true,true);
-	// Generate the single file package
-	Msg.Print("[MacOS] Generate the single file tool");
-	ExitCode = Exec("dotnet","publish -c Release -r osx-x64 -p:PublishSingleFile=true --self-contained true",true);
-	if (ExitCode != 0)
-		return ExitCode;
-	Msg.Print("[MacOS] Compress the single file tool and the extensions");
-	PackTool("osx-x64", "mkb", "../out/pkg/kombine.osx.tar.gz");
-	// ------------------------------------------------------------------------------------------
+/// <param name="args">internal, check, skiptests, restart.</param>
+/// <returns>Zero on success (failures abort the script).</returns>
+int release(string[] args) {
+	string[] known = { "internal", "check", "skiptests", "restart" };
+	foreach (string a in args)
+		if (!known.Contains(a.ToLowerInvariant()))
+			Msg.PrintAndAbort("Unknown option of release: " + a + ". Use: mkb release [internal] [check] [skiptests] [restart]");
+	bool Has(string option) => args.Any(a => a.ToLowerInvariant() == option);
+	Folders.SetCurrentFolder(CurrentScriptFolder, true);
+	RecoverVersionFile();
+	if (Has("restart") && Files.Exists(StateFile)) {
+		Msg.PrintWarning("The public release of " + PendingRelease() + " in progress is discarded.");
+		Files.Delete(StateFile);
+	}
+	if (Has("internal"))
+		ReleaseInternal(Has("check"));
+	else
+		ReleasePublic(Has("check"), Has("skiptests"));
 	Folders.CurrentFolderPop();
-	RestoreVersionNumber();
-	Msg.Print("Done!");
 	return 0;
+}
+
+/// <summary>
+/// An internal version: the packages built with a new version number, and nothing else. The tree may
+/// have uncommitted changes; the version then cannot be traced to a commit, and a warning says so.
+/// </summary>
+void ReleaseInternal(bool checkOnly) {
+	string pending = PendingRelease();
+	if (pending != "")
+		Msg.PrintAndAbort("A public release of " + pending + " is in progress and an internal version would replace its packages: finish it with 'mkb release' or discard it with 'mkb release restart'.");
+	string commit = Git.Info(".") ? Git.LastInfo.ShortCommit : "unknown";
+	bool dirty = Git.Status(".") && !Git.LastStatus.Clean;
+	if (dirty)
+		Msg.PrintWarning("The tree has uncommitted changes: the internal version cannot be traced to a commit.");
+	if (checkOnly) {
+		Msg.Print("An internal version " + MajorMinor() + ".<build> would be built from commit " + commit + (dirty ? " with uncommitted changes" : "") + ".");
+		return;
+	}
+	string version = Package();
+	Msg.Print("");
+	Msg.Print("Internal version " + version + " built in " + PackageFolder + " from commit " + commit + (dirty ? " with uncommitted changes" : "") + ".");
+	Msg.Print("Nothing was committed, tagged, pushed or published.");
+}
+
+/// <summary>
+/// The public release, stage by stage. A release whose packages are built resumes with its version.
+/// </summary>
+void ReleasePublic(bool checkOnly, bool skipTests) {
+	string version = PendingRelease();
+	bool resuming = version != "";
+	Github github = new Github();
+	github.Owner = "kollective-networks";
+	github.Repository = "kltv.kombine";
+	github.Token = KValue.Import("kltv_token", "").ToString();
+	Preflight(github, resuming, version);
+	if (checkOnly) {
+		Msg.Print("");
+		Msg.Print(resuming ? "Ready to resume the release of " + version + "." : "Ready to release " + MajorMinor() + ".<build>.");
+		return;
+	}
+	if (resuming) {
+		Msg.Print("Resuming the release of " + version + ": its packages are built.");
+	} else {
+		if (!skipTests)
+			RunTests();
+		version = Package();
+		Files.WriteTextFile(StateFile, version);
+	}
+	DateChangelog(version);
+	CommitTagPush(version);
+	PublishOnGithub(github, version);
+	ReopenChangelog();
+	Files.Delete(StateFile);
+	Msg.Print("");
+	Msg.Print("Release " + version + " published.");
+}
+
+/// <summary>
+/// The checks before anything is built or changed. A release that resumes checks what its stages
+/// may have left: the tree may have the dated changelog uncommitted.
+/// </summary>
+void Preflight(Github github, bool resuming, string version) {
+	Stage("Checks");
+	if (github.Token == "")
+		Msg.PrintAndAbort("The GitHub token is not in the environment variable kltv_token.");
+	// The repository: main, nothing uncommitted (but the changelog of a release resumed), up to date
+	if (!Git.Status("."))
+		Msg.PrintAndAbort("git status failed: " + Git.LastError.Message);
+	StatusResult status = Git.LastStatus;
+	if (status.Branch != "main")
+		Msg.PrintAndAbort("Releases are made from main; the current branch is '" + status.Branch + "'.");
+	List<string> changes = new List<string>();
+	foreach (KList list in new[] { status.Modified, status.Added, status.Deleted, status.Renamed, status.Untracked, status.Conflicts })
+		foreach (KValue f in list)
+			changes.Add(f);
+	if (resuming)
+		changes.RemoveAll(f => f == "changelog.md");
+	if (changes.Count > 0)
+		Msg.PrintAndAbort("The tree has uncommitted changes: " + string.Join(", ", changes.Take(10)) + (changes.Count > 10 ? "..." : "") + ". Commit or stash them first.");
+	if (!Git.Fetch("."))
+		Msg.PrintAndAbort("git fetch failed: " + Git.LastError.Message);
+	Git.Status(".");
+	if (Git.LastStatus.Behind > 0)
+		Msg.PrintAndAbort("main is " + Git.LastStatus.Behind + " commits behind " + Git.LastStatus.Upstream + ": pull first.");
+	Msg.Print("Repository: main, nothing uncommitted, " + Git.LastStatus.Ahead + " commits to push.");
+	// The version: Major.Minor and HexVersion agree, and not older than the last release
+	string source = Files.ReadTextFile("src/version.cs");
+	string major = ExtractBetween(source, "public static string Major = \"", "\";");
+	string minor = ExtractBetween(source, "public static string Minor = \"", "\";");
+	if (!int.TryParse(major, out int ma) | !int.TryParse(minor, out int mi))
+		Msg.PrintAndAbort("src/version.cs has no Major and Minor numbers.");
+	if (!source.Contains("[BUILD]"))
+		Msg.PrintAndAbort("src/version.cs has no [BUILD] placeholder: a stamped copy was committed.");
+	string hex = "0x" + ma.ToString("X2") + mi.ToString("X2");
+	if (!Regex.IsMatch(source, @"HexVersion\s*=\s*" + hex + ";", RegexOptions.IgnoreCase))
+		Msg.PrintAndAbort("src/version.cs: HexVersion is not " + hex + ", the hex of " + ma + "." + mi + ".");
+	// The changelog: the notes of the release
+	string changelog = Files.ReadTextFile("changelog.md");
+	string unreleased = Section(changelog, Unreleased);
+	bool dated = resuming && changelog.Contains("## [" + version + "]");
+	if (!dated) {
+		if (unreleased == "")
+			Msg.PrintAndAbort("changelog.md has no '" + Unreleased + "' section with changes: the release would have no notes.");
+		if (!Regex.IsMatch(unreleased, @"^\s*- ", RegexOptions.Multiline))
+			Msg.PrintAndAbort("The '" + Unreleased + "' section of changelog.md lists no change: the release would have no notes.");
+	}
+	Match last = Regex.Match(changelog, @"^## \[(\d+)\.(\d+)\.(\d+)\]", RegexOptions.Multiline);
+	if (last.Success && !dated) {
+		int lastMa = int.Parse(last.Groups[1].Value);
+		int lastMi = int.Parse(last.Groups[2].Value);
+		if (ma < lastMa || (ma == lastMa && mi < lastMi))
+			Msg.PrintAndAbort("src/version.cs is " + ma + "." + mi + ", older than the last release " + lastMa + "." + lastMi + ".");
+		if (ma == lastMa && mi == lastMi && Regex.IsMatch(Section(unreleased, "### Features"), @"^\s*- ", RegexOptions.Multiline))
+			Msg.PrintWarning("The changelog lists new features and the version stays " + ma + "." + mi + ": raise Minor and HexVersion in src/version.cs if it should change.");
+	}
+	Msg.Print("Version: " + ma + "." + mi + (resuming ? ", release " + version + " in progress" : "") + "; the changelog has the notes.");
+	// GitHub: the token is accepted
+	if (!github.FindRelease(resuming ? "Release-" + version : "", out GithubRelease? existing))
+		Msg.PrintAndAbort("GitHub refused the token or cannot be reached: " + github.LastError);
+	Msg.Print("GitHub: the token is accepted" + (existing != null ? ", the release exists" + (existing.Draft ? " as a draft" : " and is published") : "") + ".");
+}
+
+/// <summary>
+/// The engine smoke tests (examples/kombine.csx test), before anything is built.
+/// </summary>
+void RunTests() {
+	Stage("Tests");
+	int code = Kombine("examples/kombine.csx", "test", new string[] { }, false);
+	if (code != 0)
+		Msg.PrintAndAbort("The smoke tests failed (exit code " + code + "): nothing was built. 'mkb release skiptests' releases without them.");
+}
+
+/// <summary>
+/// Builds the packages of every platform with a new version number, into the package folder emptied
+/// first, and writes the version file. src/version.cs is stamped for the build and always restored.
+/// </summary>
+/// <returns>The version built.</returns>
+string Package() {
+	Stage("Packages");
+	Folders.Delete(PackageFolder, true);
+	Folders.Create(PackageFolder);
+	string version = StampVersion();
+	Msg.Print("Version " + version);
+	Folders.SetCurrentFolder("src/", true);
+	try {
+		foreach (var t in Targets) {
+			Msg.Print("Building for " + t.Name);
+			Dotnet("build -c Release -r " + t.Rid);
+			if (t.Rid == "win-x64") {
+				Msg.Print("Compress the reference assembly");
+				Compress.Zip.CompressFile("../out/bin/win-x64/release/ref/mkb.dll", "../" + PackageFolder + "kombine.ref.zip");
+			}
+			Msg.Print("[" + t.Name + "] Compress the unpacked tool");
+			if (t.Debug.EndsWith(".zip"))
+				Compress.Zip.CompressFolder("../out/bin/" + t.Rid + "/release/", "../" + PackageFolder + t.Debug, true, false);
+			else
+				Compress.Tar.CompressFolder("../out/bin/" + t.Rid + "/release/", "../" + PackageFolder + t.Debug, true, true);
+			Msg.Print("[" + t.Name + "] Generate the single file tool");
+			Dotnet("publish -c Release -r " + t.Rid + " -p:PublishSingleFile=true --self-contained true");
+			Msg.Print("[" + t.Name + "] Compress the single file tool and the extensions");
+			PackTool(t.Rid, t.Tool, "../" + PackageFolder + t.Single);
+		}
+	} finally {
+		Folders.CurrentFolderPop();
+		RestoreVersionFile();
+	}
+	foreach (string p in Packages())
+		if (!Files.Exists(p))
+			Msg.PrintAndAbort("The package " + p + " was not built.");
+	return version;
+}
+
+/// <summary>Runs dotnet in the current folder and aborts the script when it fails.</summary>
+void Dotnet(string arguments) {
+	int code = Exec("dotnet", arguments, true);
+	if (code != 0)
+		Msg.PrintAndAbort("dotnet " + arguments + " failed (exit code " + code + "): nothing was released.");
 }
 
 /// <summary>
@@ -173,121 +357,168 @@ void PackTool(string rid, string tool, string package) {
 }
 
 /// <summary>
-/// Pushes the release to GitHub: creates (or reuses) the release, uploads the packages
-/// from out/pkg/ as assets and publishes it.
-/// Requires:
-/// - A GitHub token in the environment variable "kltv_token".
-/// - The packages and out/pkg/version.txt generated by a previous "publish" action.
-/// - The release notes for the version present in changelog.md (see GetReleaseNotes).
-/// Aborts the script if any step fails.
+/// Dates the notes: the unreleased heading of changelog.md becomes the heading of the version. Done
+/// already when the heading of the version is there.
 /// </summary>
-/// <param name="args">Action arguments. Not used.</param>
-/// <returns>Zero on success (failures abort the script).</returns>
-int release(string[] args) {
-
-	//
-	// Get the token from environment variable
-	//
-	KValue token = KValue.Import("kltv_token","");
-	if (token == "") {
-		Msg.PrintAndAbort("GitHub token not found in environment variable kltv_token. Please set the token and try again.");
+void DateChangelog(string version) {
+	Stage("Changelog");
+	string heading = "## [" + version + "]";
+	string text = Files.ReadTextFile("changelog.md");
+	if (text.Contains(heading)) {
+		Msg.Print("changelog.md is dated " + version + " already.");
+		return;
 	}
-	//
-	// Get the version from the version.txt file
-	//
-	string version = Files.ReadTextFile("out/pkg/version.txt");
-	string versionNumber = version.Trim();
-	version = "Release-"+version.Trim();
-	if (version == "") {
-		Msg.PrintAndAbort("Version number not found in version.txt. Did you create the packages?");
-	}
-	//
-	// Get the release notes from the changelog.md file
-	//
-	string notes = GetReleaseNotes(versionNumber);
-	//
-	// Create the github instance and configure it
-	//
-	Github github = new Github();
-	github.Repository = "kltv.kombine";
-	github.Owner = "kollective-networks";
-	github.Token = token.ToString();
-	//
-	// Create or get the release on GitHub.
-	// If the release already exists, it will return the existing release ID, otherwise it will create a new release and return the new release ID.
-	//
-	string releaseId = github.CreateRelease(version,"Release " + versionNumber,notes,true);
-	if (releaseId == "") {
-		Msg.PrintAndAbort("Failed to create or get the release on GitHub.");
-	}
-	// If the release was created successfully, upload the assets
-	//
-	string[] assets = new string[] {
-		"out/pkg/kombine.ref.zip",
-		"out/pkg/kombine.debug.win.zip",
-		"out/pkg/kombine.win.zip",
-		"out/pkg/kombine.debug.lnx.tar.gz",
-		"out/pkg/kombine.lnx.tar.gz",
-		"out/pkg/kombine.debug.osx.tar.gz",
-		"out/pkg/kombine.osx.tar.gz",
-	};
-	if (github.UploadAssets(releaseId,assets) == false) {
-		Msg.PrintAndAbort("Failed to upload assets to GitHub release.");
-	}
-	if (github.PublishRelease(releaseId) == false) {
-		Msg.PrintAndAbort("Failed to publish the GitHub release.");
-	}
-	return 0;
+	int at = text.IndexOf(Unreleased, StringComparison.OrdinalIgnoreCase);
+	if (at < 0)
+		Msg.PrintAndAbort("changelog.md has neither '" + Unreleased + "' nor '" + heading + "'.");
+	text = text.Substring(0, at) + heading + text.Substring(at + Unreleased.Length);
+	if (!Files.WriteTextFile("changelog.md", text))
+		Msg.PrintAndAbort("changelog.md not written: " + Files.LastError.Message);
+	Msg.Print("changelog.md: '" + Unreleased + "' is now '" + heading + "'.");
 }
 
 /// <summary>
-/// Stamps the version number into the sources before building.
-/// Backs up src/version.cs, replaces the [BUILD] placeholder with a generated build number
-/// and writes the resulting full version (major.minor.build) to out/pkg/version.txt so the
-/// "release" action can pick it up later. Call RestoreVersionNumber() after building to
-/// put the placeholder back.
+/// The release commit (the dated changelog), its annotated tag Release-[version], and the push of
+/// main and of the tag. A commit or a tag made by an earlier run is kept.
 /// </summary>
-private void ApplyVersionNumber(){
-	// Backup the version.cs file before modifying it
-	Files.Copy("src/version.cs","src/version.cs.bak");
-	// Read the version.cs file and extract the major and minor version numbers, then generate the build number and replace it in the file
+void CommitTagPush(string version) {
+	Stage("Git");
+	string tag = "Release-" + version;
+	string subject = "Release " + version;
+	Git.Status(".");
+	if (Git.LastStatus.Modified.Any(f => (string)f == "changelog.md")) {
+		if (!Git.Add(new KList { "changelog.md" }, new AddOptions { Path = "." }))
+			Msg.PrintAndAbort("git add changelog.md failed: " + Git.LastError.Message);
+		if (!Git.Commit(".", subject))
+			Msg.PrintAndAbort("The release commit failed: " + Git.LastError.Message);
+		Msg.Print("Committed: " + subject);
+	}
+	if (Git.RevParse(".", "refs/tags/" + tag)) {
+		Msg.Print("Tag " + tag + " exists already.");
+	} else {
+		// The tag goes on the release commit, never on whatever HEAD is
+		Git.Info(".");
+		if (Git.LastInfo.Subject != subject)
+			Msg.PrintAndAbort("HEAD is not the release commit ('" + Git.LastInfo.Subject + "'): tag " + tag + " not created.");
+		if (!Git.Tag(".", tag, new TagOptions { Message = subject }))
+			Msg.PrintAndAbort("Tag " + tag + " not created: " + Git.LastError.Message);
+		Msg.Print("Tagged: " + tag);
+	}
+	if (!Git.Push("."))
+		Msg.PrintAndAbort("The push of main failed: " + Git.LastError.Message);
+	if (!Git.Push(".", new PushOptions { Refspec = "refs/tags/" + tag }))
+		Msg.PrintAndAbort("The push of tag " + tag + " failed: " + Git.LastError.Message);
+	Msg.Print("Pushed main and " + tag + ".");
+}
+
+/// <summary>
+/// The GitHub release of the pushed tag: created as a draft (or the one an earlier run created), the
+/// notes of the version from changelog.md, the packages uploaded (those already there skipped), then
+/// published.
+/// </summary>
+void PublishOnGithub(Github github, string version) {
+	Stage("GitHub");
+	string tag = "Release-" + version;
+	string notes = GetReleaseNotes(version);
+	if (notes == "")
+		Msg.PrintAndAbort("changelog.md has no notes under '## [" + version + "]'.");
+	string releaseId = github.CreateRelease(tag, "Release " + version, notes, true);
+	if (releaseId == "")
+		Msg.PrintAndAbort("The GitHub release " + tag + " was not created.");
+	if (!github.UploadAssets(releaseId, Packages()))
+		Msg.PrintAndAbort("The packages were not uploaded: " + github.LastError + ". Run 'mkb release' again to finish.");
+	if (!github.PublishRelease(releaseId))
+		Msg.PrintAndAbort("The GitHub release " + tag + " was not published. Run 'mkb release' again to finish.");
+}
+
+/// <summary>
+/// Opens the next changes: a new unreleased section at the top of changelog.md, committed and pushed.
+/// Done already when the first section is the unreleased one.
+/// </summary>
+void ReopenChangelog() {
+	Stage("Next changes");
+	string text = Files.ReadTextFile("changelog.md");
+	int first = text.IndexOf("## [");
+	if (first >= 0 && text.Substring(first).StartsWith(Unreleased, StringComparison.OrdinalIgnoreCase)) {
+		Msg.Print("changelog.md has its unreleased section already.");
+	} else {
+		string eol = text.Contains("\r\n") ? "\r\n" : "\n";
+		string section = Unreleased + eol + eol + "### Features" + eol + eol + "### Bugfixes" + eol + eol;
+		text = first >= 0 ? text.Insert(first, section) : section + text;
+		if (!Files.WriteTextFile("changelog.md", text))
+			Msg.PrintAndAbort("changelog.md not written: " + Files.LastError.Message);
+		if (!Git.Add(new KList { "changelog.md" }, new AddOptions { Path = "." }) || !Git.Commit(".", "Open the unreleased section of the changelog"))
+			Msg.PrintAndAbort("The unreleased section was not committed: " + Git.LastError.Message);
+		Msg.Print("changelog.md: '" + Unreleased + "' opened for the next changes.");
+	}
+	Git.Status(".");
+	if (Git.LastStatus.Ahead > 0 && !Git.Push("."))
+		Msg.PrintAndAbort("The push of main failed: " + Git.LastError.Message);
+}
+
+// ------------------------------------------------------------------------------------------------
+// The version
+// ------------------------------------------------------------------------------------------------
+
+/// <summary>The version of a public release in progress (its packages built), or empty.</summary>
+string PendingRelease() {
+	return Files.Exists(StateFile) ? Files.ReadTextFile(StateFile).ToString().Trim() : "";
+}
+
+/// <summary>"Major.Minor" from src/version.cs.</summary>
+string MajorMinor() {
+	string content = Files.ReadTextFile("src/version.cs");
+	return ExtractBetween(content, "public static string Major = \"", "\";") + "." + ExtractBetween(content, "public static string Minor = \"", "\";");
+}
+
+/// <summary>
+/// Stamps the version number into the sources before building: backs up src/version.cs, replaces
+/// the [BUILD] placeholder with a new build number and writes the full version (major.minor.build)
+/// to the version file. RestoreVersionFile() puts the placeholder back.
+/// </summary>
+/// <returns>The version.</returns>
+string StampVersion() {
 	string file = "src/version.cs";
 	string content = Files.ReadTextFile(file);
-	string major = ExtractBetween(content, "public static string Major = \"", "\";");
-	string minor = ExtractBetween(content, "public static string Minor = \"", "\";");
-	string build = GetVersionBuildNumber();
-	string version = major + "." + minor + "." + build;
-	content = content.Replace("[BUILD]",build);
-	Files.WriteTextFile(file,content);
-	// Create the output folder and save the version number in a text file for later use
-	Folders.Create("out/pkg/");
-	Files.WriteTextFile("out/pkg/version.txt",version);
+	if (!content.Contains("[BUILD]"))
+		Msg.PrintAndAbort("src/version.cs has no [BUILD] placeholder: a stamped copy was committed.");
+	Files.Copy(file, file + ".bak", false);
+	// The prefix follows the year (UTC), so a build in January numbers above one in December
+	string build = GenVersionBuildNumber(DateTime.UtcNow.Year);
+	string version = MajorMinor() + "." + build;
+	Files.WriteTextFile(file, content.Replace("[BUILD]", build));
+	Files.WriteTextFile(VersionFile, version);
+	return version;
 }
 
 /// <summary>
-/// Restores src/version.cs from the backup created by ApplyVersionNumber(),
-/// leaving the [BUILD] placeholder in place for the next publish.
+/// Restores src/version.cs from the backup StampVersion() made, leaving the [BUILD] placeholder in
+/// place for the next build.
 /// </summary>
-private void RestoreVersionNumber(){
-	Files.Delete("src/version.cs");
-	Files.Move("src/version.cs.bak","src/version.cs");
+void RestoreVersionFile() {
+	string file = "src/version.cs";
+	if (!Files.Exists(file + ".bak"))
+		return;
+	Files.Copy(file + ".bak", file, false);
+	Files.Delete(file + ".bak");
 }
 
-/// <summary>
-/// Generates a time-based build number: the year prefix followed by the number of
-/// minutes elapsed since the start of the year, zero-padded to six digits
-/// (e.g. "26072788"). Monotonically increasing within the year.
-/// </summary>
-/// <returns>The generated build number.</returns>
-private string GetVersionBuildNumber() {
-	DateTime currentTime = DateTime.UtcNow;
-	long now = ((DateTimeOffset)currentTime).ToUnixTimeSeconds();
-	DateTime currentYear = new DateTime(DateTime.Now.Year, 1, 1);
-	long year = ((DateTimeOffset)currentYear).ToUnixTimeSeconds();
-	// Minutes since the start of the year, prefixed with the year identifier
-	long bn = now - year;
-	string buildNumber = "26" + (bn / 60).ToString("D6");
-	return buildNumber;
+/// <summary>A build killed before it restored src/version.cs left it stamped: restored first.</summary>
+void RecoverVersionFile() {
+	if (Files.Exists("src/version.cs.bak")) {
+		Msg.PrintWarning("src/version.cs was left stamped by a build that did not finish: restored.");
+		RestoreVersionFile();
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Helpers
+// ------------------------------------------------------------------------------------------------
+
+/// <summary>Prints the title of a stage.</summary>
+void Stage(string title) {
+	Msg.Print("");
+	Msg.Print("-- " + title);
 }
 
 /// <summary>
@@ -297,7 +528,7 @@ private string GetVersionBuildNumber() {
 /// <param name="start">Marker that precedes the wanted fragment.</param>
 /// <param name="end">Marker that follows the wanted fragment.</param>
 /// <returns>The fragment between both markers, or an empty string if either is not found.</returns>
-private string ExtractBetween(string text, string start, string end) {
+string ExtractBetween(string text, string start, string end) {
 	int startIndex = text.IndexOf(start);
 	if (startIndex == -1) return "";
 	startIndex += start.Length;
@@ -307,34 +538,30 @@ private string ExtractBetween(string text, string start, string end) {
 }
 
 /// <summary>
-/// Extracts the release notes for the given version from changelog.md.
-///
-/// How to prepare changelog.md so the notes are published by the release action:
-/// 1. Run "mkb publish" first; it generates the version number and stores it in out/pkg/version.txt.
-/// 2. Add a new section at the top of changelog.md with a header matching that exact version:
-///        ## [major.minor.build]        (e.g. ## [1.4.24072788])
-/// 3. Below the header, list the notes as bullet lines, one per change:
-///        - [Feature] Added something new
-///        - [Bugfix] Fixed something broken
-/// 4. Run "mkb release"; everything between the version header and the next "## [" header
-///    (or the end of the file) is used as the body of the GitHub release.
-///
-/// If the file is missing or no header matches the version, an empty string is returned
-/// and the release is created without notes.
+/// The text of a Markdown section: from the line after its heading to the next heading of the same
+/// level or above, or the end. The heading is matched at the start of a line, the case ignored.
 /// </summary>
-/// <param name="version">Version number to look for (as stored in out/pkg/version.txt).</param>
+/// <returns>The text, empty when the heading is not there.</returns>
+string Section(string text, string heading) {
+	Match m = Regex.Match(text, "^" + Regex.Escape(heading) + "[ \\t]*\\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+	if (!m.Success)
+		return "";
+	int start = text.IndexOf('\n', m.Index);
+	if (start < 0)
+		return "";
+	string level = heading.Substring(0, heading.IndexOf(' ') + 1);
+	string next = "^#{1," + (level.Length - 1) + "} ";
+	Match end = Regex.Match(text.Substring(start + 1), next, RegexOptions.Multiline);
+	return end.Success ? text.Substring(start + 1, end.Index) : text.Substring(start + 1);
+}
+
+/// <summary>
+/// The release notes of a version: the section of changelog.md under its heading "## [version]",
+/// which the release dates from the unreleased section. Empty when the heading is not there.
+/// </summary>
+/// <param name="version">Version number to look for.</param>
 /// <returns>The release notes for that version, or an empty string if not found.</returns>
-private string GetReleaseNotes(string version) {
+string GetReleaseNotes(string version) {
 	if (!Files.Exists("changelog.md")) return "";
-	string content = Files.ReadTextFile("changelog.md");
-	string start = "## [" + version + "]";
-	int startIndex = content.IndexOf(start);
-	if (startIndex == -1) return "";
-	// Skip the header line
-	int headerEnd = content.IndexOf('\n', startIndex);
-	if (headerEnd == -1) return "";
-	startIndex = headerEnd + 1;
-	int endIndex = content.IndexOf("## [", startIndex);
-	if (endIndex == -1) endIndex = content.Length;
-	return content.Substring(startIndex, endIndex - startIndex).Trim();
+	return Section(Files.ReadTextFile("changelog.md"), "## [" + version + "]").Trim();
 }

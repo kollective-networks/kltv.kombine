@@ -7,7 +7,8 @@ that the project files still match the originals the mod was created against, so
 upstream update that invalidates the mod is detected instead of silently clobbered.
 Requires Kombine 1.5 (the file declares it with `#pragma kombine requires 1.5`); since it keeps
 dates and writes files in one step it requires Kombine 1.7 (`#pragma kombine requires 1.7`), for
-`Folders.IsLink` and `Files.Move` with overwrite.
+`Folders.IsLink` and `Files.Move` with overwrite. Those calls, and `Files.Hash`, came out after
+the 1.7 releases, so the file declares Kombine 1.8 (`#pragma kombine requires 1.8`).
 
 ```csharp
 #load "extensions/modder.csx"

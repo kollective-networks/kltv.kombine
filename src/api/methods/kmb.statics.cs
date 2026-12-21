@@ -329,7 +329,9 @@ namespace Kltv.Kombine.Api {
 		public static string GenVersionBuildNumber(int year = 24) {
 			DateTime currentTime = DateTime.UtcNow;
 			long now = ((DateTimeOffset)currentTime).ToUnixTimeSeconds();
-			DateTime currentYear = new DateTime(DateTime.Now.Year, 1, 1);
+			// The start of the year in UTC, as the current time: a local start moved the count by the
+			// offset of the zone, and around New Year took the local year with the UTC time
+			DateTime currentYear = new DateTime(currentTime.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 			long yearStart = ((DateTimeOffset)currentYear).ToUnixTimeSeconds();
 			long bn = now - yearStart;
 			string buildNumber = (Math.Abs(year) % 100).ToString("D2") + (bn / 60).ToString("D6");

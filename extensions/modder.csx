@@ -1,4 +1,4 @@
-#pragma kombine requires 1.7
+#pragma kombine requires 1.8
 #pragma kombine module
 /*---------------------------------------------------------------------------------------------------------
 

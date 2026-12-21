@@ -16,6 +16,32 @@ using System.Collections.Generic;
 using Kltv.Kombine.Api;
 
 /// <summary>
+/// A release of a repository, drafts included, as FindRelease and GetRelease return it.
+/// </summary>
+public class GithubRelease {
+	/// <summary>The release id.</summary>
+	public string Id { get; set; } = "";
+	/// <summary>The tag it names.</summary>
+	public string Tag { get; set; } = "";
+	/// <summary>True while it is a draft, not published.</summary>
+	public bool Draft { get; set; } = false;
+	/// <summary>Its assets, by file name.</summary>
+	public Dictionary<string, GithubAsset> Assets { get; set; } = new Dictionary<string, GithubAsset>();
+}
+
+/// <summary>
+/// An asset of a release.
+/// </summary>
+public class GithubAsset {
+	/// <summary>The asset id.</summary>
+	public string Id { get; set; } = "";
+	/// <summary>The file name.</summary>
+	public string Name { get; set; } = "";
+	/// <summary>"uploaded" once complete; another state is an upload that did not finish.</summary>
+	public string State { get; set; } = "";
+}
+
+/// <summary>
 /// Helper class to interact with GitHub repositories. It provides functions to create releases, upload assets, and check if a release already exists.
 /// </summary>
 public class Github {
@@ -47,6 +73,89 @@ public class Github {
 	/// </summary>
 	public string Token { get; set; }
 
+	/// <summary>
+	/// The reason of the last request that failed (the status code and the address), empty when the
+	/// last call succeeded. Set by FindRelease, GetRelease and UploadAssets.
+	/// </summary>
+	public string LastError { get; private set; } = "";
+
+	/// <summary>
+	/// Finds the release of a tag, drafts included: the releases of the repository are listed, so a
+	/// draft (which the lookup by tag never returns) is found too. Needs the token to see the drafts.
+	/// </summary>
+	/// <param name="tag">The tag the release names.</param>
+	/// <param name="release">The release, or null when the repository has none for the tag.</param>
+	/// <returns>True when the listing was read (found or not); false when a request failed, with the reason in LastError.</returns>
+	public bool FindRelease(string tag, out GithubRelease? release) {
+		release = null;
+		LastError = "";
+		for (int page = 1; ; page++) {
+			string apiUrl = "https://api.github.com/repos/" + this.Owner + "/" + this.Repository + "/releases?per_page=100&page=" + page;
+			string response = Http.GetDocument(apiUrl, ApiHeaders());
+			if (Http.LastReturnCode != 200) {
+				LastError = "listing the releases failed (status " + Http.LastReturnCode + "): " + apiUrl;
+				return false;
+			}
+			using JsonDocument json = JsonDocument.Parse(response);
+			if (json.RootElement.GetArrayLength() == 0)
+				return true;
+			foreach (JsonElement item in json.RootElement.EnumerateArray()) {
+				if (item.GetProperty("tag_name").GetString() == tag) {
+					release = ReadRelease(item);
+					return true;
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Reads a release by its id, drafts included, with its assets.
+	/// </summary>
+	/// <param name="releaseId">The release id.</param>
+	/// <returns>The release, or null when the request failed, with the reason in LastError.</returns>
+	public GithubRelease? GetRelease(string releaseId) {
+		LastError = "";
+		string apiUrl = "https://api.github.com/repos/" + this.Owner + "/" + this.Repository + "/releases/" + releaseId;
+		string response = Http.GetDocument(apiUrl, ApiHeaders());
+		if (Http.LastReturnCode != 200) {
+			LastError = "reading the release failed (status " + Http.LastReturnCode + "): " + apiUrl;
+			return null;
+		}
+		using JsonDocument json = JsonDocument.Parse(response);
+		return ReadRelease(json.RootElement);
+	}
+
+	private static GithubRelease ReadRelease(JsonElement item) {
+		GithubRelease release = new GithubRelease {
+			Id = item.GetProperty("id").GetInt64().ToString(),
+			Tag = item.GetProperty("tag_name").GetString() ?? "",
+			Draft = item.GetProperty("draft").GetBoolean()
+		};
+		if (item.TryGetProperty("assets", out JsonElement assets)) {
+			foreach (JsonElement a in assets.EnumerateArray()) {
+				GithubAsset asset = new GithubAsset {
+					Id = a.GetProperty("id").GetInt64().ToString(),
+					Name = a.GetProperty("name").GetString() ?? "",
+					State = a.TryGetProperty("state", out JsonElement s) ? (s.GetString() ?? "") : ""
+				};
+				release.Assets[asset.Name] = asset;
+			}
+		}
+		return release;
+	}
+
+	/// <summary>The headers of an API request: the media type, the version, the agent and the token when there is one.</summary>
+	private Dictionary<string, string> ApiHeaders() {
+		Dictionary<string, string> headers = new Dictionary<string, string> {
+			{"Accept","application/vnd.github+json" },
+			{"X-GitHub-Api-Version", "2022-11-28" },
+			{"User-Agent", "KombineBuildEngine/" + GetVersion() }
+		};
+		if (!string.IsNullOrEmpty(this.Token))
+			headers.Add("Authorization", "Bearer " + this.Token);
+		return headers;
+	}
+
 
 	/// <summary>
 	/// Returns the release ID for a given tag if the release already exists on GitHub. 
@@ -55,6 +164,16 @@ public class Github {
 	/// <param name="tag">Tag to query for</param>
 	/// <returns>The release id or empty if failed or does not exists</returns>
 	public string GetReleaseID(string tag) {
+		// With a token the drafts are found too, so a draft created by an earlier run is reused
+		// instead of a second one being created; without a token only published releases are
+		if (!string.IsNullOrEmpty(this.Token) && FindRelease(tag, out GithubRelease? found)) {
+			if (found == null) {
+				Msg.Print("Release " + tag + " does not exist on GitHub yet.");
+				return "";
+			}
+			Msg.Print("Release " + tag + " already exists on GitHub with ID: " + found.Id + (found.Draft ? " (draft)" : ""));
+			return found.Id;
+		}
 		//
 		// Check if the release already exists on github, if it does, abort
 		string apiUrl = "https://api.github.com/repos/" + this.Owner + "/" + this.Repository + "/releases/tags/" + tag;
@@ -71,7 +190,7 @@ public class Github {
 		if (response != "") {
 			// Parse the JSON response to extract the release ID
 			var json = System.Text.Json.JsonDocument.Parse(response);
-			string releaseId = json.RootElement.GetProperty("id").GetInt32().ToString();
+			string releaseId = json.RootElement.GetProperty("id").GetInt64().ToString();
 			Msg.Print("Release " + tag + " already exists on GitHub with ID: " + releaseId);
 			return releaseId;
 		}
@@ -120,7 +239,7 @@ public class Github {
 		// Parse the response from Http.LastResponse to get the release ID
 		try {
 			var jsonResponse = JsonDocument.Parse(Http.LastResponse);
-			string releaseId = jsonResponse.RootElement.GetProperty("id").GetInt32().ToString();
+			string releaseId = jsonResponse.RootElement.GetProperty("id").GetInt64().ToString();
 			Msg.Print($"Release {tag} created successfully with ID: " + releaseId);
 			return releaseId;
 		} catch (Exception ex) {
@@ -132,17 +251,35 @@ public class Github {
 
 	/// <summary>
 	/// Uploads an array of files as assets to the specified GitHub release.
+	/// An asset the release already has, complete, is skipped; one whose upload did not finish is
+	/// deleted and uploaded again. So a run that failed halfway can be run again as it is.
 	/// </summary>
 	/// <param name="releaseId">The ID of the release to upload assets to.</param>
 	/// <param name="filePaths">Array of file paths to upload as assets.</param>
 	/// <returns>True if all files were uploaded successfully, false otherwise.</returns>
 	public bool UploadAssets(string releaseId, string[] filePaths) {
+		// An asset the release already has, complete, is skipped, so a run that failed halfway is run
+		// again as it is; one whose upload did not finish is deleted and uploaded again
+		GithubRelease? release = GetRelease(releaseId);
 		foreach (string filePath in filePaths) {
-			if (!System.IO.File.Exists(filePath)) {
+			if (!Files.Exists(filePath)) {
 				Msg.PrintError("File does not exist: " + filePath);
 				return false;
 			}
 			string fileName = System.IO.Path.GetFileName(filePath);
+			if (release != null && release.Assets.TryGetValue(fileName, out GithubAsset? existing)) {
+				if (existing.State == "uploaded") {
+					Msg.Print("Asset already on the release: " + fileName);
+					continue;
+				}
+				string deleteUrl = "https://api.github.com/repos/" + this.Owner + "/" + this.Repository + "/releases/assets/" + existing.Id;
+				if (!Http.DeleteDocument(deleteUrl, ApiHeaders())) {
+					LastError = "the unfinished asset " + fileName + " could not be deleted (status " + Http.LastReturnCode + ")";
+					Msg.PrintError("Failed to delete the unfinished asset: " + fileName + ". Status code: " + Http.LastReturnCode);
+					return false;
+				}
+				Msg.Print("Unfinished asset deleted: " + fileName);
+			}
 			string uploadUrl = "https://uploads.github.com/repos/" + this.Owner + "/" + this.Repository + "/releases/" + releaseId + "/assets?name=" + Uri.EscapeDataString(fileName);
 			Dictionary<string, string> headers = new Dictionary<string, string> {
 				{"Authorization", "Bearer " + this.Token},
@@ -151,6 +288,7 @@ public class Github {
 			};
 			bool success = Http.PostFile(uploadUrl, filePath, headers);
 			if (!success || Http.LastReturnCode != 201) {
+				LastError = "the asset " + fileName + " was not uploaded (status " + Http.LastReturnCode + ")";
 				Msg.PrintError("Failed to upload asset: " + fileName + ". Status code: " + Http.LastReturnCode);
 				return false;
 			}

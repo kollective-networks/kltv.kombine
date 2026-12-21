@@ -158,6 +158,14 @@ bool TestTools(){
 	Check("error code", clang.LastError.Code.ToString(), "NotSupported");
 	Check("ToolVersion archiver", Clang.ToolVersion(clang.Options.AR).Available ? "available" : "not available", "available");
 	Check("ToolVersion missing tool", Clang.ToolVersion("no-such-tool-here").Available ? "available" : "not available", "not available");
+	var savedEnvironment = Env.Snapshot();
+	try {
+		Env.SetPaths(new KList());
+		Check("hidden by script PATH", Show(Clang.ToolVersion(clang.Options.CC).Available), "false");
+	} finally {
+		Env.Restore(savedEnvironment);
+	}
+	Check("found again on restored PATH", Show(Clang.ToolVersion(clang.Options.CC).Available), "true");
 	HasFormat = Clang.ToolVersion("clang-format").Available;
 	Check("ToolVersion clang-format", HasFormat ? "available" : "not available (format checks skipped)", HasFormat ? "available" : "not available (format checks skipped)");
 	clang.Options.CC = "no-such-compiler";
@@ -496,6 +504,8 @@ void TestFailures(){
 	r = clang.Librarian(Objects("dup1.c", "dup2.c"), dupLib);
 	Check("duplicate symbol warned", r.Status + ", " + clang.LastLibrarian!.Warnings + " warnings" + (clang.LastLibrarian.Diagnostics.Any(l => l.Contains("twice") && l.Contains("dup1") && l.Contains("dup2")) ? ", names the symbol and both objects" : ", " + string.Join(" | ", clang.LastLibrarian.Diagnostics)), "Success, 1 warnings, names the symbol and both objects");
 	clang.Options.DuplicateSymbols = DuplicateSymbolCheck.Fail;
+	r = clang.Librarian(Objects("dup1.c", "dup2.c"), dupLib);
+	Check("stricter policy on cached archive", clang.LastError.Code + ", " + r.Status, "InvalidArgument, Failed");
 	File.Delete(Host.IsWindows() ? dupLib : Path.Combine(Lib, "libdup" + LibExt));
 	r = clang.Librarian(Objects("dup1.c", "dup2.c"), dupLib);
 	Check("duplicate symbol refused", clang.LastError.Code + ", " + r.Status + ", archive " + (File.Exists(Host.IsWindows() ? dupLib : Path.Combine(Lib, "libdup" + LibExt)) ? "written" : "not written"), "InvalidArgument, Failed, archive not written");
@@ -644,6 +654,12 @@ void TestNothingLeftBehind(){
 		Check("resource data edited: compiled", clang.Compile(rc, rco).Status.ToString(), "Success");
 		Edit(Path.Combine(Res, "resource.h"), "100", "101");
 		Check("resource header edited: compiled", clang.Compile(rc, rco).Status.ToString(), "Success");
+		Files.WriteTextFile(Path.Combine(Res, "nested.h"), "#define IDR_DATA 102\n");
+		Files.WriteTextFile(Path.Combine(Res, "resource.h"), "#include \"nested.h\"\n");
+		Check("resource with nested header", clang.Compile(rc, rco).Status.ToString(), "Success");
+		Check("nested header up to date", clang.Compile(rc, rco).Status.ToString(), "NoChanges");
+		Edit(Path.Combine(Res, "nested.h"), "102", "103");
+		Check("nested header edited", clang.Compile(rc, rco).Status.ToString(), "Success");
 	}
 	EndBanner();
 }

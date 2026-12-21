@@ -108,7 +108,7 @@ public static class XmlToMarkdown {
 				{"exception", x => d("cref", x) },
 				{"returns", x => new[]{ToMarkDown(x.Nodes())}},
 				{"none", x => new string[0]},
-				{"c", x => d("name", x) }
+				{"c", x => new[] { x.Value } }
 			};
 		string name;
 		if(e.NodeType== XmlNodeType.Element) {

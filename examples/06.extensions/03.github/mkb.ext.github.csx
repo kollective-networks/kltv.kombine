@@ -263,6 +263,11 @@ void TestErrors(){
 	bool readable = nowhere.CanRead("foo", "bar");
 	Check("no route: Network, not NotFound", Show(readable) + ", " + nowhere.LastError.Kind, "false, Network");
 	Check("the address of the Enterprise API", Show(nowhere.LastError.Url.StartsWith("https://kombine-test.invalid/api/v3/repos/foo/bar")), "true");
+	nowhere.Token = "fixture";
+	string firstLogin = nowhere.Login;
+	nowhere.CanRead("foo", "bar");
+	string secondLogin = nowhere.Login;
+	Check("failed login retried", Show(firstLogin == "" && secondLogin == "" && nowhere.LastError.Url.EndsWith("/user")), "true");
 	Github anonymous = new Github { Auth = GithubAuth.Explicit, Owner = "foo", Repository = "bar" };
 	string sha = anonymous.PutFile("a.txt", "main", "text", "message");
 	Check("a write without a credential", Show(sha == null) + ", " + anonymous.LastError.Kind + ", status " + anonymous.LastError.Status, "true, Unauthorized, status 0");
@@ -531,8 +536,7 @@ void TestReleaseVerbs(){
 bool RawGit(string cwd, params string[] args){
 	Tool tool = new Tool("git");
 	List<string> full = new List<string> { "-C", cwd };
-	// An empty argument is given as "", which every engine passes as one
-	full.AddRange(args.Select(a => a.Length == 0 ? "\"\"" : a));
+	full.AddRange(args);
 	ToolResult r = tool.CommandSync("git", full.ToArray());
 	if (r.ExitCode != 0)
 		Msg.PrintError("fixture command failed: git " + string.Join(" ", args) + ": " + string.Join(" ", r.Stderr).Trim());

@@ -133,20 +133,27 @@ namespace Kltv.Kombine {
 		/// <param name="changedir">If the current folder should be changed to enter where the script is.</param>
 		/// <returns></returns>
 		static internal int RunScript(string script, string action, string[]? args = null, bool changedir = true) {
-			// Prepare name & path
-			string? path = Path.GetDirectoryName(Path.GetFullPath(script));
-			if (path == null) {
-				path = Folders.GetCurrentFolder();
-				if (path == null)
-					path = string.Empty;
+			string path = Path.GetDirectoryName(Path.GetFullPath(script)) ?? Folders.GetCurrentFolder();
+			var folders = Folders.SaveFolders();
+			KombineScript? parent = CurrentRunningScript;
+			Msg.IndentState indent = Msg.SaveIndent();
+			try {
+				if (changedir) {
+					if (!Folders.SetCurrentFolder(path, false)) {
+						Engine.LastError = Folders.LastError;
+						return Constants.ExitCodeFailure;
+					}
+					script = Path.GetFileName(script);
+				}
+				return ExecuteScript(script, path, action, args);
+			} finally {
+				CurrentRunningScript = parent;
+				Msg.RestoreIndent(indent);
+				Folders.RestoreFolders(folders);
 			}
-			// There is a path with the name. Check if we need to use it.
-			if (changedir) {
-				// Set the current folder to the script folder and set the flag to pop it after execution
-				Folders.SetCurrentFolder(path, true);
-				// Also, script name should be fixed to contain just the script and not the relative path
-				script = Path.GetFileName(script);
-			}
+		}
+
+		private static int ExecuteScript(string script, string path, string action, string[]? args) {
 			// Create a new script instance
 			KombineScript main = new KombineScript(script,path, Config.BuildDebug);
 			// Set the parent script (if any) on the new one
@@ -173,8 +180,6 @@ namespace Kltv.Kombine {
 					}
 				}
 			}
-			// The indentation is given back as it is now when the script returns, whatever it left open or changed
-			Msg.IndentState indent = Msg.SaveIndent();
 			// If its not the first script (is a nested one) add indentation, unless the caller turned it off
 			if (kombineScript != null && Msg.IndentChildren)
 				Msg.BeginIndent();
@@ -195,12 +200,6 @@ namespace Kltv.Kombine {
 				// Serialize the script state 
 				main.State.Serialize();
 			}
-			Msg.RestoreIndent(indent);
-			if (changedir)
-				Folders.CurrentFolderPop();
-			// Restore the current running script
-			CurrentRunningScript = kombineScript;
-			// And return the result
 			return result;
 		} 
 

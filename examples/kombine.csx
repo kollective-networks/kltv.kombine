@@ -63,6 +63,7 @@ int test(string[] args){
 	Run("Log handler", "00.base/mkb.log.csx", "test", args);
 	Run("Modules", "00.base/mkb.modules.csx", "test", args);
 	Run("Environment", "00.base/mkb.env.csx", "test", args);
+	Run("Release recovery and parsers", "00.base/mkb.release.csx", "verify", args);
 	Msg.Print("----------------------------------------------------------");
 	Msg.Print("");
 	Msg.Print("Testing: Simple script (two actions)");
@@ -170,7 +171,6 @@ int extras(string[] args){
 		Msg.Print("");
 		Msg.Print("Testing: msys2");
 		Run("msys2", "07.extras/01.msys2/msys2.packages.csx", "test", args);
-		Run("msys2", "07.extras/01.msys2/msys2.build.csx", "build", args);
 		Run("msys2", "07.extras/01.msys2/msys2.build.csx", "clean", args);
 	} else {
 		Msg.Print("");

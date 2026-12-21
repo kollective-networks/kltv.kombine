@@ -154,6 +154,9 @@ public class Modder {
 	/// </summary>
 	public bool ExitOnError { get; set; } = true;
 
+	// A repeated apply on this instance can recognize additions it made without a journal.
+	private readonly HashSet<string> addedHere = new HashSet<string>();
+
 	/// <summary>
 	/// Why the last call failed, empty when it did not.
 	/// </summary>
@@ -303,7 +306,7 @@ public class Modder {
 						problems.Add(file + ": the project no longer has this file");
 						continue;
 					}
-					if (!original && present && !applied) {
+					if (!original && present && !(Journal == "" && applied && addedHere.Contains(target))) {
 						problems.Add(file + ": the project already has this file and there is no original of it");
 						continue;
 					}
@@ -323,8 +326,13 @@ public class Modder {
 						// Not the original byte for byte (a local format the comparison accepts): the journal
 						// keeps a copy of it, and the remove gives back that copy
 						string exact = Files.Hash(target);
-						if (exact != Files.Hash(orgF))
+						if (exact == "")
+							return Fail(file + ": the original project file could not be read");
+						if (exact != Files.Hash(orgF)) {
+							if (Files.Exists(KeptPath(file)) || Folders.Exists(KeptPath(file)))
+								problems.Add(file + ": the journal backup path is already occupied");
 							entry.KeptKey = exact;
+						}
 					}
 					entry.Created = MissingFolders(target);
 					plan.Add(entry);
@@ -334,16 +342,14 @@ public class Modder {
 			if (problems.Count > 0)
 				return Fail("The mod cannot be applied, nothing was changed:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", problems));
 
-			// The copies the journal keeps are made before it names them
+			// Reserve the backup paths before copying, so a retry knows which files belong to this apply.
+			plan.Phase = "applying";
+			if (!SaveJournal(plan))
+				return false;
 			foreach (Entry entry in entries) {
 				if (entry.KeptKey != "" && entry.ModKey == "" && !KeepCopy(entry))
 					return false;
 			}
-
-			// The journal is written before the first change
-			plan.Phase = "applying";
-			if (!SaveJournal(plan))
-				return false;
 			if (!LoadHistory(out JsonObject history))
 				return false;
 
@@ -383,6 +389,8 @@ public class Modder {
 						}
 						if (!WriteFile(entry, plan, source, target, ticks, entry.Added ? -1 : entry.OrgAttr, entry.OrgMode, current, wanted))
 							return false;
+					if (entry.Added && Journal == "")
+						addedHere.Add(target);
 						entry.ModKey = wanted;
 						entry.ModTime = ticks;
 						history[entry.Path] = new JsonObject { ["key"] = wanted, ["time"] = ticks };
@@ -422,6 +430,8 @@ public class Modder {
 			if (!LoadJournal(out JournalData? journal))
 				return false;
 			if (journal != null && journal.Phase == "restored") {
+				if (RetireOnRemove)
+					return RetireJournal(journal);
 				Msg.Print("The mod is already removed, the journal waits for CompleteMod.");
 				return true;
 			}
@@ -478,6 +488,7 @@ public class Modder {
 							}
 							Msg.PrintTaskSuccess(" Removed");
 						}
+						addedHere.Remove(target);
 						if (!RemoveFolders(entry, target))
 							return false;
 					} else {
@@ -512,9 +523,9 @@ public class Modder {
 				Msg.EndIndent();
 			}
 			plan.Phase = "restored";
-			if (RetireOnRemove)
-				return RetireJournal();
-			return SaveJournal(plan);
+			if (!SaveJournal(plan))
+				return false;
+			return !RetireOnRemove || RetireJournal(plan);
 		} finally {
 			Msg.EndIndent();
 		}
@@ -533,7 +544,7 @@ public class Modder {
 			return true;
 		if (journal.Phase != "restored")
 			return Fail("The mod cannot be completed: the journal is in the phase '" + journal.Phase + "', RemoveMod must finish first. Journal: " + Journal);
-		return RetireJournal();
+		return RetireJournal(journal);
 	}
 
 
@@ -807,10 +818,13 @@ public class Modder {
 		string? folder = Path.GetDirectoryName(Path.GetFullPath(kept));
 		if (folder != null && !Folders.Exists(folder) && !Folders.Create(folder))
 			return Fail(entry.Path + ": the folder of the copy the journal keeps cannot be created: " + folder);
-		if (Files.Exists(kept) && OperatingSystem.IsWindows())
-			File.SetAttributes(kept, FileAttributes.Normal);
-		if (!Files.Copy(target, kept, false))
-			return Fail(entry.Path + ": the copy the journal keeps cannot be written: " + kept + ": " + Files.LastError);
+		if (Files.Exists(kept))
+			return Fail(entry.Path + ": the journal backup has changed: " + kept);
+		try {
+			File.Copy(target, kept, false);
+		} catch (Exception ex) {
+			return Fail(entry.Path + ": the journal backup could not be created: " + ex.Message);
+		}
 		if (OperatingSystem.IsWindows())
 			File.SetAttributes(kept, FileAttributes.Normal);
 		if (Files.Hash(kept) != entry.KeptKey)
@@ -956,13 +970,40 @@ public class Modder {
 		return SaveJson(Journal, root, "journal");
 	}
 
-	private bool RetireJournal() {
+	private bool RetireJournal(JournalData plan) {
 		if (Journal == "" || !Files.Exists(Journal))
 			return true;
+		string root = Path.GetFullPath(KeptFolder);
+		foreach (Entry entry in plan.Files) {
+			if (entry.KeptKey == "")
+				continue;
+			if (NameProblem(entry.Path) != null)
+				return Fail("Invalid backup path in journal: " + entry.Path);
+			string kept = Path.GetFullPath(KeptPath(entry.Path));
+			if (Files.Exists(kept)) {
+				if (Files.Hash(kept) != entry.KeptKey)
+					return Fail("The journal backup changed: " + kept);
+				if (!Files.Delete(kept))
+					return Fail("Cannot retire backup: " + kept + ": " + Files.LastError);
+			}
+			// Stop at the first nonempty directory. Unrelated files belong to the caller.
+			string? folder = Path.GetDirectoryName(kept);
+			while (folder != null && folder.Length >= root.Length && Folders.Exists(folder)) {
+				if (Folders.IsLink(folder))
+					break;
+				try {
+					if (Directory.EnumerateFileSystemEntries(folder).Any())
+						break;
+					// Folders.Delete would also remove a file created after the emptiness check.
+					Directory.Delete(folder, false);
+				} catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+					return Fail("Cannot retire backup folder: " + folder + ": " + ex.Message);
+				}
+				folder = Path.GetDirectoryName(folder);
+			}
+		}
 		if (!Files.Delete(Journal))
 			return Fail("The journal cannot be removed: " + Journal + ": " + Files.LastError);
-		if (Folders.Exists(KeptFolder) && !Folders.Delete(KeptFolder, true))
-			return Fail("The copies the journal kept cannot be removed: " + KeptFolder + ": " + Folders.LastError);
 		return true;
 	}
 

@@ -180,8 +180,12 @@ bool HasSymbol(string obj, string symbol){
 void TestBasics(){
 	Banner("[1/5] Basics");
 	Bin2obj c = Silent();
+	string neighbour = Gen + "/a.obj.tmp";
+	Files.WriteTextFile(neighbour, "caller data");
 	Check("Generate one per file", Show(c.Generate(Inputs("a.bin", "b.bin", "c.bin"), Outputs("a.bin", "b.bin", "c.bin"))), "true");
 	Check("generated", Counts(c), "3 generated, 0 up to date, 0 failed");
+	Check("unrelated temporary preserved", Files.ReadTextFile(neighbour).ToString(), "caller data");
+	Files.Delete(neighbour);
 	Check("symbols", c.Symbols.Count.ToString(), "3");
 	string symbol = c.Symbols[".tmp.bin2obj.in.a.bin"];
 	Check("symbol in the object", Show(HasSymbol(Gen + "/a.obj", symbol) && HasSymbol(Gen + "/a.obj", symbol + "_size")), "true");

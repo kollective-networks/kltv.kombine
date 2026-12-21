@@ -84,7 +84,8 @@ namespace Kltv.Kombine {
 				}
 				try {
 					using (Stream stream = OpenRead(resolvedPath)) {
-						return SourceText.From(stream, null, SourceHashAlgorithm.Sha1, true, true);
+						var source = SourceText.From(stream, null, SourceHashAlgorithm.Sha1, true, true);
+						return Modules.ActiveSource(source);
 					}
 				} catch (Exception ex) {
 					Msg.PrintWarningMod("Source cannot be read. Exception:"+ex.Message,".exec.script.sourceresolver", Msg.LogLevels.Verbose);

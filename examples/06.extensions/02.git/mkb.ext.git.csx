@@ -836,6 +836,16 @@ void TestHelperPin(string root, Func<string> Dest){
 	Check("credential.helper pinned", Values(target, "credential.helper"), "[] [kombine-test-helper one]");
 	Check("per host helper pinned", Values(target, perHost), "[] [kombine-test-helper host]");
 	Check("marker names each key once", Values(target, "kombine.inherited.keys"), "[credential.helper," + perHost + "]");
+	string lockFile = Path.Combine(target, ".git", "config.lock");
+	Files.WriteTextFile(lockFile, "busy");
+	try {
+		Check("locked pin fails fetch", Show(Git.Fetch(target, new FetchOptions { Timeout = 30000 })), "false");
+		Check("keeps the existing lock", Files.ReadTextFile(lockFile).ToString(), "busy");
+		Check("locked helper list intact", Values(target, "credential.helper"), "[] [kombine-test-helper one]");
+		Check("locked ownership intact", Values(target, "kombine.inherited.keys"), "[credential.helper," + perHost + "]");
+	} finally {
+		Files.Delete(lockFile);
+	}
 	// A refresh (Pull, Fetch) writes the same lists again, never one on top of the other
 	Check("Pull, refreshed", Show(Git.Pull(target, new PullOptions { Submodules = false, Timeout = 30000 })), "true");
 	Check("Fetch, refreshed", Show(Git.Fetch(target, new FetchOptions { Timeout = 30000 })), "true");
@@ -937,8 +947,7 @@ CommitOptions Identity(){
 bool RawGit(string cwd, params string[] args){
 	Tool tool = new Tool("git");
 	List<string> full = new List<string> { "-C", cwd, "-c", "user.name=Kombine Test", "-c", "user.email=test@kombine.local" };
-	// An empty argument is given as "", which every engine passes as one
-	full.AddRange(args.Select(a => a.Length == 0 ? "\"\"" : a));
+	full.AddRange(args);
 	ToolResult r = tool.CommandSync("git", full.ToArray());
 	if (r.ExitCode != 0)
 		Msg.PrintError("fixture command failed: git " + string.Join(" ", args) + ": " + string.Join(" ", r.Stderr).Trim());

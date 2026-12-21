@@ -70,6 +70,7 @@ namespace Kltv.Kombine {
 		/// Arguments should be space separated in the same way you specify in a command line
 		/// </summary>
 		public string? Arguments { get; private set; } = null;
+		internal string[]? ArgumentList { get; init; }
 
 		/// <summary>
 		/// Commandline to execute
@@ -589,7 +590,11 @@ namespace Kltv.Kombine {
 					// Set the kind of launch, process and arguments
 					//
 					ProcessInfo.UseShellExecute = UseShell;
-					ProcessInfo.Arguments = Arguments;
+					if (ArgumentList == null)
+						ProcessInfo.Arguments = Arguments;
+					else
+						foreach (string argument in ArgumentList)
+							ProcessInfo.ArgumentList.Add(argument);
 					ProcessInfo.FileName = CmdLine;
 					Msg.PrintMod("Launching: " + CmdLine + " with arguments: " + Arguments, ".exec", Msg.LogLevels.Debug);
 					// Disable error dialogs / window creation
@@ -760,17 +765,17 @@ namespace Kltv.Kombine {
 					OutputErr.Add("timeout after " + TimeoutMs + " ms");
 				}
 				Msg.PrintMod("Process exited with code: " + ExitCode + " and time: " + ProcessTime, ".exec", Msg.LogLevels.Debug);
-				Msg.PrintMod("Calling delegate: " + this.Name, ".exec", Msg.LogLevels.Debug);
-				// Call delegate if defined
-				OnProcessExit?.Invoke(this);
-				// Remove the process from the process list
 				// Dispose the process handle if required
 				if (ProcessHandle != null) {
 					ProcessHandle.Dispose();
 					ProcessHandle = null;
 				}
 				CurrentRunningProcesses.Remove(this);
-				// Signal any waiter that the exit has been fully handled (exit code available)
+			}
+			// A completion callback can start a command and wait for its own exit handler.
+			try {
+				OnProcessExit?.Invoke(this);
+			} finally {
 				ProcessExitedEvent.Set();
 			}
 		}

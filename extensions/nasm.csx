@@ -566,11 +566,12 @@ public class Nasm {
 	/// <returns>The version, fields -1 when the tool is missing or prints no version.</returns>
 	public static NasmVersion ToolVersion(string tool) {
 		NasmVersion info = new NasmVersion();
-		if (FindTool(tool) == null)
+		string? path = FindTool(tool);
+		if (path == null)
 			return info;
 		Tool t = new Tool("nasm");
 		t.Timeout = 20000;
-		ToolResult r = t.CommandSync(tool, "-v");
+		ToolResult r = t.CommandSync(path, "-v");
 		string text = string.Concat(r.Stdout) + string.Concat(r.Stderr);
 		foreach (string line in text.Split('\n')) {
 			string l = line.Trim('\r', ' ', '\t');
@@ -637,44 +638,10 @@ public class Nasm {
 		return string.Empty;
 	}
 
-	/// <summary>The tools found, by name, once per run.</summary>
-	private static readonly Dictionary<string, string?> FoundTools = new Dictionary<string, string?>();
-
-	/// <summary>The full path of a tool: a path is checked as it is, a name searched on the PATH (PATHEXT on Windows). Null when not found.</summary>
+	/// <summary>Resolve against the calling script's current environment, including toolchain changes.</summary>
 	private static string? FindTool(string tool) {
-		lock (FoundTools) {
-			if (FoundTools.TryGetValue(tool, out string? known))
-				return known;
-		}
-		string? found = null;
-		if (tool.Contains('/') || tool.Contains('\\')) {
-			if (Files.Exists(tool))
-				found = Path.GetFullPath(tool);
-		} else {
-			List<string> extensions = new List<string> { string.Empty };
-			if (Host.IsWindows()) {
-				string pathext = Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT";
-				extensions.AddRange(pathext.Split(';').Where(e => e.Length > 0));
-			}
-			string path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-			foreach (string dir in path.Split(Path.PathSeparator)) {
-				if (dir.Length == 0)
-					continue;
-				foreach (string ext in extensions) {
-					string candidate = Path.Combine(dir.Trim('"'), tool + ext);
-					if (Files.Exists(candidate)) {
-						found = candidate;
-						break;
-					}
-				}
-				if (found != null)
-					break;
-			}
-		}
-		lock (FoundTools) {
-			FoundTools[tool] = found;
-		}
-		return found;
+		KList paths = Env.Which(tool);
+		return paths.Count() == 0 ? null : paths[0].ToString();
 	}
 
 	// --------------------------------------------------------------------------------------------
@@ -726,7 +693,7 @@ public class Nasm {
 		foreach (Job job in jobs) {
 			Job current = job;
 			Msg.Print("nasm: " + current.Cmd + " " + current.Args, Msg.LogLevels.Verbose);
-			tool.QueueCommand(current.Cmd, current.Args, current.Label, (ref ToolResult r) => {
+			tool.QueueCommand(FindTool(current.Cmd) ?? current.Cmd, current.Args, current.Label, (ref ToolResult r) => {
 				lock (sync) {
 					if (closed)
 						return;

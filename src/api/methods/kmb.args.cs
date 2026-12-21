@@ -48,7 +48,7 @@ namespace Kltv.Kombine.Api {
 		public static string Get(int index){
 			if (KombineMain.CurrentRunningScript == null)
 				return string.Empty;
-			if (index < KombineMain.CurrentRunningScript.ActionParameters.Length)
+			if (index >= 0 && index < KombineMain.CurrentRunningScript.ActionParameters.Length)
 				return KombineMain.CurrentRunningScript.ActionParameters[index];
 			return string.Empty;
 		}
@@ -74,7 +74,7 @@ namespace Kltv.Kombine.Api {
 		/// <param name="index">Index to retrieve</param>
 		/// <returns>Argument or empty if out of bounds of the array.</returns>
 		public static string Get(int index) {
-			if (index < Config.ActionParameters.Length)
+			if (index >= 0 && index < Config.ActionParameters.Length)
 				return Config.ActionParameters[index];
 			return string.Empty;
 		}

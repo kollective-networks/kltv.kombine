@@ -131,6 +131,9 @@ int test(string[] args){
 	Report("error", "code " + Http.LastError.Code + " (status " + status + ")",
 		Http.LastError.Code == ErrorCode.Failed,
 		"code Failed for an http error status");
+	Files.WriteTextFile(file, "previous");
+	ok = Http.DownloadFile("unsupported://fixture/file", file, showprogress: false);
+	Report("stored file", "failed request", !ok && Files.ReadTextFile(file).ToString() == "previous", "the previous file must survive");
 	Msg.EndIndent();
 	Msg.RawPrint(Environment.NewLine);
 
@@ -176,11 +179,13 @@ int test(string[] args){
 	Msg.BeginIndent();
 	uris = new string[] { ReleaseUrl + "kombine.ref.zip", MissingUrl + "missing1.bin", MissingUrl + "missing2.bin" };
 	paths = new string[] { outFolder + "/mixed1.zip", outFolder + "/mixed2.bin", outFolder + "/mixed3.bin" };
+	Files.WriteTextFile(paths[1], "previous");
 	ok = Http.DownloadFiles(uris, paths);
 	status = Http.LastReturnCode;
 	Report("result", "status " + status + ", returned " + (ok ? "true" : "false") + " (1 valid, 2 missing)",
 		!ok && status == 404,
 		"expected a failed batch with http status 404");
+	Report("stored files", "mixed batch", Files.ReadTextFile(paths[1]).ToString() == "previous" && !Files.Exists(paths[2]), "failed transfers must preserve their destinations");
 	Msg.EndIndent();
 	Msg.RawPrint(Environment.NewLine);
 

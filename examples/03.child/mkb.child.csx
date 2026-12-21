@@ -105,6 +105,18 @@ int test(string[] args){
 	Check("Exec kversion", Exec(mkb, new string[] { "-ko:silent", "kversion" }).ToString(), "0");
 	Check("Exec missing script", Exec(mkb, new string[] { "-ko:silent", "-kfile:missing.csx", "any" }).ToString(), "1");
 	Check("Shell kversion", Shell(mkb, "-ko:silent kversion").ToString(), "0");
+	var bounded = new Tool { Timeout = 20000 };
+	string fixture = "-kfile:child03/context.csx";
+	Check("argument boundaries", bounded.CommandSync(mkb, new[] { fixture, "arguments", "one\ttwo", "three", "space here\\", "a\"b" }).ExitCode.ToString(), "0");
+	Check("nested callback command", bounded.CommandSync(mkb, new[] { fixture, "callback" }).ExitCode.ToString(), "0");
+	string caller = Folders.GetCurrentFolder();
+	Check("child pushes another folder", KombineCapture("child03/context.csx", "move").ExitCode.ToString(), "0");
+	Check("caller folder restored", Folders.GetCurrentFolder(), caller);
+	var missing = KombineCapture("absent/mkb.child.csx", "marker", search: false);
+	Check("missing folder cannot run local basename", missing.Error.Code.ToString(), "NotFound");
+	Check("negative argument indexes", Args.Get(-1) + EntryArgs.Get(-1), "");
+	var keys = new System.Collections.Generic.Dictionary<KList, int> { [new KList { "x" }] = 1 };
+	Check("equal list key", Show(keys.ContainsKey(new KList { "x" })), "true");
 	EndBanner();
 
 	//
@@ -265,3 +277,6 @@ int test(string[] args){
 	}
 	return 0;
 }
+
+// A missing directory must never fall back to this file.
+int marker(string[] args) => 37;

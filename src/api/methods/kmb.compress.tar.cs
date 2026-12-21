@@ -176,7 +176,10 @@ namespace Kltv.Kombine.Api {
 						using (var tar = new TarWriter(fs, new TarWriterOptions(compType, true))) {
 							foreach (ArchiveFile file in files) {
 								Msg.PrintMod("Compressing file: " + file.Entry, ".compress.tar", Msg.LogLevels.Verbose);
-								tar.Write(file.Entry, file.Path);
+								if (file.Entry.EndsWith('/'))
+									tar.WriteDirectory(file.Entry, Directory.GetLastWriteTimeUtc(file.Path));
+								else
+									tar.Write(file.Entry, file.Path);
 								progress.Entry(file.Size);
 							}
 						}
@@ -354,9 +357,7 @@ namespace Kltv.Kombine.Api {
 											refused++;
 											continue;
 										}
-										string? folder = Path.GetDirectoryName(dirTarget);
-										if (folder != null)
-											Folders.Create(folder);
+										Directory.CreateDirectory(dirTarget);
 									}
 								} catch (System.Exception ex) {
 									// The library refuses traversal entries on its own path as well

@@ -118,6 +118,10 @@ void TestVerify(){
 	Check("Added file already there", Show(m.VerifyMod()), "false");
 	Check("Apply refuses it", Show(m.ApplyMod()) + " " + Has(m.LastError, "already has this file"), "false true");
 	Check("Nothing was changed", Tree(), "main=org util=org deps=org added=yes");
+	m.Journal = JournalFile;
+	Files.Copy(m.Mod + "src/new/deep/added.cc", P("src/new/deep/added.cc"), false);
+	Check("identical pre-existing addition refused", Show(m.ApplyMod()), "false");
+	Check("addition preserved without claiming it", Show(Files.Exists(P("src/new/deep/added.cc")) && !Files.Exists(JournalFile)), "true");
 	EndBanner();
 }
 
@@ -154,6 +158,8 @@ void TestJournal(){
 	Modder m = Fresh();
 	m.Journal = JournalFile;
 	m.KeepDates = true;
+	Folders.Create(JournalFile + ".kept");
+	Files.WriteTextFile(JournalFile + ".kept/unrelated", "mine");
 	File.SetLastWriteTimeUtc(P("src/main.cc"), OldDate);
 	File.SetAttributes(P("DEPS"), File.GetAttributes(P("DEPS")) | FileAttributes.ReadOnly);
 	Check("Apply with a journal", Show(m.ApplyMod()), "true", m.LastError);
@@ -166,6 +172,7 @@ void TestJournal(){
 	Check("Read-only kept on remove", Show(ReadOnly(P("DEPS"))), "true");
 	Check("Created folders removed", Show(Folders.Exists(P("src/new"))), "false");
 	Check("Journal retired", Show(Files.Exists(JournalFile)) + " '" + m.State + "'", "false ''");
+	Check("unrelated backup preserved", Text(JournalFile + ".kept/unrelated"), "mine");
 	Modder n = Fresh();
 	n.KeepDates = true;
 	Check("KeepDates needs a journal", Show(n.ApplyMod()) + " " + Has(n.LastError, "needs a journal"), "false true");

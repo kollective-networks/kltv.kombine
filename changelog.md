@@ -7,6 +7,12 @@
 
 ### Bugfixes
 
+- The engine restores a caller's folder stack, rejects missing script folders, skips inactive module loads and preserves argument boundaries. A tool completion callback can wait for another command.
+- Failed downloads preserve prior files. Folder copies reject recursive destinations. ZIP and TAR retain empty directories. Modder retires only recorded backups and checks ownership of additions.
+- Release recovery verifies the tagged changelog commit and package manifest. Failed version restoration retains its backup. Git updates inherited settings together and GitHub retries transient account failures.
+- Clang and NASM use the script path. Clang tracks nested resource headers and changes to duplicate-symbol policy. Binary generators use unique temporary files and valid identifiers.
+- Fixed list hashing, negative argument indexes, implicit YAML documents and inline XML documentation. The build examples report prerequisite failures.
+
 - Git extension, authentication inheritance: the pin of a `Helper` profile keeps every value of a repeated `credential.*` key (`credential.helper`, `credential.<url>.helper`), in the order of the source, the empty value that resets the global helpers included; it kept only the last one, so the global credential manager still ran in the cloned target. A key is replaced whole, never added on top; `Pull` and `Fetch` refresh it the same way and remove the keys the source dropped, leaving the keys set by hand alone. Assigning `Git.Inherit` reads the sources again. A clone by commit keeps a `CloneOptions.Config` key given twice. See doc/extensions/git.md, Authentication inheritance
 - Git extension, authentication inheritance: a source that dropped its last credential setting (its profile `None`) left its pin in the targets cloned before, as `Pull` and `Fetch` refreshed only when the inheritance applied; they now remove the pinned keys and the marker of a target whose marker names that source, keys set by hand left alone
 - NASM and clang extensions: the duplicate check compared the paths as written, so `same.obj` and `./same.obj` passed and one unit overwrote the object of another; sources and objects are compared by full path (case aside on Windows and macOS) and the error names the repeated file. Bin2cpp and bin2obj, one output per binary: two binaries writing the same output were not checked at all; they fail with InvalidArgument

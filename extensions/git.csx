@@ -1081,9 +1081,7 @@ public static class Git {
 			lastCommandLine = "git " + string.Join(" ", args.Select(a => a.Length == 0 ? "\"\"" : a.Contains(' ') ? "\"" + a + "\"" : a));
 			Msg.Print("git: " + Mask(lastCommandLine), Msg.LogLevels.Verbose);
 			progress?.Start();
-			// An empty argument (the value of a credential.helper reset) is given as "": the engine adds an
-			// empty one as nothing up to 1.8, and git would read the next word in its place
-			result = tool.CommandSync("git", args.Select(a => a.Length == 0 ? "\"\"" : a).ToArray());
+			result = tool.CommandSync("git", args.ToArray());
 			bool ok = result.ExitCode == 0;
 			progress?.Finish(ok);
 			if (!c.Internal)
@@ -1431,31 +1429,14 @@ public static class Git {
 		return Ok(Run(c));
 	}
 
-	/// <summary>
-	/// Removes every value of a local configuration key (git config --unset-all). A key not set is no
-	/// failure: true when the key is not there afterwards.
-	/// </summary>
-	private static bool ConfigUnsetAll(string path, string key) {
-		Command c = new Command();
-		c.Path = path;
-		c.Internal = true;
-		c.Args.AddRange(new string[] { "config", "--local", "--unset-all", key });
-		c.Output = GitOutput.Silent;
-		ToolResult r = Run(c);
-		// 5: the key was not set
-		return Ok(r) || r.ExitCode == 5;
-	}
-
-	/// <summary>
-	/// True when a local configuration key has at least one value, an empty one included.
-	/// </summary>
-	private static bool ConfigHas(string path, string key) {
-		Command c = new Command();
-		c.Path = path;
-		c.Internal = true;
-		c.Args.AddRange(new string[] { "config", "--local", "--get-all", key });
-		c.Output = GitOutput.Silent;
-		return Ok(Run(c));
+	/// <summary>Changes one key in the private copy of the configuration. An absent key is already cleared.</summary>
+	private static bool EditPin(string path, string file, string key, string? value = null) {
+		Command c = new Command { Path = path, Internal = true, Output = GitOutput.Silent };
+		c.Args.AddRange(new[] { "config", "--file", file, value == null ? "--unset-all" : "--add", key });
+		if (value != null)
+			c.Args.Add(value);
+		ToolResult result = Run(c);
+		return Ok(result) || (value == null && result.ExitCode == 5);
 	}
 
 	/// <summary>
@@ -2577,9 +2558,7 @@ public static class Git {
 			}
 		}
 		result.Commit = Hash(path, "HEAD") ?? string.Empty;
-		if (plan.Apply && Inherit.Persist)
-			Pin(path, plan);
-		return true;
+		return !plan.Apply || !Inherit.Persist || Pin(path, plan);
 	}
 
 	/// <summary>
@@ -2772,8 +2751,10 @@ public static class Git {
 		}
 		result.To = Hash(path, "HEAD") ?? string.Empty;
 		result.Status = result.From == result.To ? PullStatus.UpToDate : PullStatus.Updated;
-		if (Inherit.Persist)
-			Refresh(path, plan);
+		if (Inherit.Persist && !Refresh(path, plan)) {
+			result.Status = PullStatus.Failed;
+			return false;
+		}
 		return true;
 	}
 
@@ -2823,9 +2804,7 @@ public static class Git {
 		ToolResult r = Run(c);
 		if (!Ok(r))
 			return Fail(r, path);
-		if (Inherit.Persist)
-			Refresh(path, plan);
-		return true;
+		return !Inherit.Persist || Refresh(path, plan);
 	}
 
 	/// <summary>
@@ -3686,9 +3665,40 @@ public static class Git {
 	/// keys pinned before that the source no longer has are cleared. On a refresh, a key the target has
 	/// that the marker does not name was set by hand, and is left as it is.
 	/// </summary>
-	private static void Pin(string path, Plan plan, bool refresh = false) {
+	private static bool Pin(string path, Plan plan, bool refresh = false) {
 		if (plan.Profile == null)
-			return;
+			return true;
+		string? common = Query(path, "rev-parse", "--path-format=absolute", "--git-common-dir");
+		if (string.IsNullOrEmpty(common))
+			return Fail(ErrorCode.Failed, "Cannot locate the repository configuration", path);
+		string config = System.IO.Path.Combine(common, "config");
+		string pending = config + ".lock";
+		bool owned = false;
+		try {
+			// Hold Git's lock while editing the copy. A failed edit leaves every value and marker intact.
+			using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+				owned = true;
+				using var input = File.OpenRead(config);
+				input.CopyTo(output);
+			}
+			if (!WritePin(path, plan, refresh, pending))
+				return Fail(ErrorCode.Failed, "Could not save all inherited configuration values", path);
+			if (!OperatingSystem.IsWindows())
+				File.SetUnixFileMode(pending, File.GetUnixFileMode(config));
+			File.Move(pending, config, true);
+			owned = false;
+			return true;
+		} catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+			return Fail(ErrorCode.Failed, "Cannot update the repository configuration: " + ex.Message, path);
+		} finally {
+			if (owned)
+				Files.Delete(pending);
+		}
+	}
+
+	private static bool WritePin(string path, Plan plan, bool refresh, string pending) {
+		if (plan.Profile == null)
+			return false;
 		List<string> entries = new List<string>();
 		if (plan.Profile.Kind == AuthKind.Ssh && plan.InsteadOf.Length > 0)
 			entries.Add(plan.InsteadOf);
@@ -3715,41 +3725,46 @@ public static class Git {
 			}
 			values[key].Add(entry.Substring(eq + 1));
 		}
-		List<string> before = (ConfigGet(path, "kombine.inherited.keys") ?? string.Empty)
-			.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-		List<string> keys = new List<string>();
+		var read = new Command { Path = path, Internal = true, Output = GitOutput.Silent };
+		read.Args.AddRange(new[] { "config", "--file", pending, "--list", "-z" });
+		var snapshot = Run(read);
+		if (!Ok(snapshot))
+			return false;
+		var local = new Dictionary<string, string>(StringComparer.Ordinal);
+		foreach (string item in Entries(snapshot)) {
+			int split = item.IndexOf('\n');
+			local[split < 0 ? item : item.Substring(0, split)] = split < 0 ? "" : item.Substring(split + 1);
+		}
+		const string marker = "kombine.inherited.keys";
+		const string source = "kombine.inherited.source";
+		string[] before = local.GetValueOrDefault(marker, "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+		if (refresh && before.Length == 0)
+			return true;
+		if (refresh && plan.Profile.Kind == AuthKind.None) {
+			string from = local.GetValueOrDefault(source, "");
+			if (from.Length == 0 || !string.Equals(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(from)),
+				System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(plan.Profile.Source)),
+				OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+				return true;
+		}
+		var keys = new List<string>();
 		foreach (string key in order) {
-			if (refresh && !before.Contains(key) && ConfigHas(path, key)) {
-				Msg.Print("git: inherit: " + key + " of " + path + " was set by hand, left as it is", Msg.LogLevels.Verbose);
+			if (refresh && !before.Contains(key) && local.ContainsKey(key))
 				continue;
-			}
-			if (!ConfigUnsetAll(path, key)) {
-				Msg.PrintWarning("git: inherit: " + key + " not pinned into " + path + ": its values could not be cleared", Msg.LogLevels.Verbose);
-				continue;
-			}
-			int written = 0;
+			if (!EditPin(path, pending, key))
+				return false;
 			foreach (string value in values[key])
-				if (ConfigAdd(path, key, value))
-					written++;
-			if (written < values[key].Count)
-				Msg.PrintWarning("git: inherit: " + key + " pinned into " + path + " with " + written + " of its " + values[key].Count + " values", Msg.LogLevels.Verbose);
-			// Marked once anything was written, so the next refresh owns the key and rewrites it whole
-			if (written > 0)
-				keys.Add(key);
+				if (!EditPin(path, pending, key, value))
+					return false;
+			keys.Add(key);
 		}
-		// The keys pinned before that this pin does not write any more
 		foreach (string key in before)
-			if (!values.ContainsKey(key))
-				ConfigUnsetAll(path, key);
-		if (keys.Count > 0) {
-			ConfigSet(path, "kombine.inherited.keys", string.Join(",", keys));
-			ConfigSet(path, "kombine.inherited.source", plan.Profile.Source);
-			Msg.Print("git: inherit: pinned " + string.Join(", ", keys) + " into " + path, Msg.LogLevels.Verbose);
-		} else if (before.Count > 0) {
-			ConfigUnsetAll(path, "kombine.inherited.keys");
-			ConfigUnsetAll(path, "kombine.inherited.source");
-			Msg.Print("git: inherit: nothing pinned into " + path + " any more", Msg.LogLevels.Verbose);
-		}
+			if (!values.ContainsKey(key) && !EditPin(path, pending, key))
+				return false;
+		if (!EditPin(path, pending, marker) || !EditPin(path, pending, source))
+			return false;
+		return keys.Count == 0 || (EditPin(path, pending, marker, string.Join(",", keys))
+			&& EditPin(path, pending, source, plan.Profile.Source));
 	}
 
 	/// <summary>
@@ -3757,25 +3772,18 @@ public static class Git {
 	/// that changed its account propagates (every value, in order, the empty one included); values the
 	/// user set by hand are never touched.
 	/// </summary>
-	private static void Refresh(string path, Plan plan) {
+	private static bool Refresh(string path, Plan plan) {
 		string? marked = ConfigGet(path, "kombine.inherited.keys");
 		if (string.IsNullOrEmpty(marked))
-			return;
-		if (plan.Apply) {
-			Pin(path, plan, true);
-			return;
-		}
+			return true;
+		if (plan.Apply)
+			return Pin(path, plan, true);
 		// The plan does not apply because the source has nothing to inherit any more (its profile is
 		// None): the pin it left in this target goes, when the marker names that same source. A plan
 		// out of scope for another reason leaves the pin as it is
 		Profile? source = plan.Detected;
 		if (source == null || source.Kind != AuthKind.None)
-			return;
-		string from = ConfigGet(path, "kombine.inherited.source") ?? string.Empty;
-		if (from.Length == 0 || !string.Equals(System.IO.Path.GetFullPath(from).TrimEnd('/', '\\'), System.IO.Path.GetFullPath(source.Source).TrimEnd('/', '\\'), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) {
-			Msg.Print("git: inherit: the pin of " + path + " comes from another source (" + from + "), left as it is", Msg.LogLevels.Verbose);
-			return;
-		}
-		Pin(path, new Plan { Profile = source, Detected = source }, true);
+			return true;
+		return Pin(path, new Plan { Profile = source, Detected = source }, true);
 	}
 }

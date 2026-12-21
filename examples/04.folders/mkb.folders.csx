@@ -120,6 +120,8 @@ void TestFiles(){
 	Banner("[4/12] File operations");
 	string folder = Sandbox + "/files";
 	Folders.Create(folder);
+	Check("copy inside source refused", Show(Folders.Copy(folder, folder + "/nested", Folders.CopyOptions.IncludeSubFolders)), "false");
+	Check("no nested destination created", Show(Folders.Exists(folder + "/nested")), "false");
 	string file = folder + "/file.txt";
 	KValue content = "This is my rifle, is my life";
 	Check("WriteTextFile", Show(Files.WriteTextFile(file, content)), "true");
@@ -253,6 +255,10 @@ void TestZip(){
 	Check("Decompress", Show(Compress.Zip.Decompress(root + "/folder.zip", root + "/out1/")), "true");
 	Check("folder included", Show(Files.Exists(root + "/out1/folder1/src/file1.txt")), "true");
 	Compress.ShowProgress = false;
+	Folders.Create(root + "/tree/empty");
+	Files.WriteTextFile(root + "/tree/content", "data");
+	Check("zip empty directory", Show(Compress.Zip.CompressFolder(root + "/tree", root + "/empty.zip", true, false)
+		&& Compress.Zip.Decompress(root + "/empty.zip", root + "/unpacked") && Folders.Exists(root + "/unpacked/empty")), "true");
 	Check("CompressFolder contents", Show(Compress.Zip.CompressFolder("folder1", root + "/contents.zip", true, false)), "true");
 	Compress.Zip.Decompress(root + "/contents.zip", root + "/out2/");
 	Check("folder not included", Show(Files.Exists(root + "/out2/src/file1.txt")), "true");
@@ -288,6 +294,10 @@ void TestTar(){
 	Folders.Create(root);
 	// The progress line is silenced for the round trips and shown as dots for the several folders case below
 	Compress.ShowProgress = false;
+	Folders.Create(root + "/tree/empty");
+	Files.WriteTextFile(root + "/tree/content", "data");
+	Check("tar empty directory", Show(Compress.Tar.CompressFolder(root + "/tree", root + "/empty.tar.gz", true, false)
+		&& Compress.Tar.Decompress(root + "/empty.tar.gz", root + "/unpacked") && Folders.Exists(root + "/unpacked/empty")), "true");
 	// Round trip of a folder with every supported compression type (xz is extraction only)
 	(string Ext, TarCompressionType Type)[] types = {
 		(".tar",     TarCompressionType.None),

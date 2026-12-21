@@ -308,23 +308,7 @@ namespace Kltv.Kombine.Api {
 		/// <param name="id">Optional, id to be attached in the child process control code.</param>
 		/// <returns>ToolResult type with all the executing information.</returns>
 		public ToolResult CommandSync(string cmd,string[]? args,object? id = null) {
-			string argsstr = string.Empty;
-			if (args != null) {
-				foreach (string s in args) {
-					string arg = s;
-					// Arguments containing spaces are quoted (unless already quoted by the user)
-					// so they reach the tool as a single argument
-					if (arg.Contains(' ') && !arg.StartsWith("\"")) {
-						arg = "\"" + arg.Replace("\"", "\\\"") + "\"";
-					}
-					// An empty argument is quoted too, so it reaches the tool as an empty argument
-					// instead of being lost
-					if (arg.Length == 0)
-						arg = "\"\"";
-					argsstr += " " + arg;
-				}
-			}
-			return CommandSync(cmd, argsstr, id);
+			return RunSync(new ChildProcess(cmd, null) { ArgumentList = args }, id);
 		}
 
 		/// <summary>
@@ -335,9 +319,11 @@ namespace Kltv.Kombine.Api {
 		/// <param name="id">Optional, id to be attached in the child process control code.</param>
 		/// <returns>ToolResult type with all the executing information.</returns>
 		public ToolResult CommandSync(string cmd, string? args,object? id = null) {
+			return RunSync(new ChildProcess(cmd, args), id);
+		}
 
+		private ToolResult RunSync(ChildProcess p, object? id) {
 			ToolResult res = new(Array.Empty<string>(), Array.Empty<string>(), ToolStatus.Failed, -1);
-			ChildProcess p = new ChildProcess(cmd, args);
 			// Set the environment for the tool
 			if (KombineMain.CurrentRunningScript != null)
 				p.Environment = KombineMain.CurrentRunningScript.State.Environment;

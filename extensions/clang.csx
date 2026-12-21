@@ -759,7 +759,7 @@ public class Clang {
 		// The recorded command carries a version of the way the archive is written: the archives the
 		// previous, chunked way left incomplete are made again once. It is the one without the v of
 		// ClangVerbose, which changes what the archiver prints and not what it writes
-		string command = "archive-v2 " + Options.AR + " rcs " + Q(outf) + " " + Join(inputs.Select(i => Q(i)));
+		string command = "archive-v2 " + Options.AR + " rcs " + Q(outf) + " " + Join(inputs.Select(i => Q(i))) + " duplicate-symbols=" + Options.DuplicateSymbols;
 		string label = Options.TaskLabel.Length > 0 ? Options.TaskLabel : "Library " + Path.GetFileName(outf);
 		if (UpToDate(outf, command, null, inputs)) {
 			result.UpToDate = true;
@@ -1103,11 +1103,12 @@ public class Clang {
 	/// <returns>The version, fields -1 when the tool is missing or prints no version.</returns>
 	public static ToolVersionInfo ToolVersion(string tool) {
 		ToolVersionInfo info = new ToolVersionInfo();
-		if (FindTool(tool) == null)
+		string? path = FindTool(tool);
+		if (path == null)
 			return info;
 		Tool t = new Tool("clang");
 		t.Timeout = 20000;
-		ToolResult r = t.CommandSync(tool, "--version");
+		ToolResult r = t.CommandSync(path, "--version");
 		string text = string.Concat(r.Stdout) + string.Concat(r.Stderr);
 		// The first lines: llvm-ar prints its banner first and the version on the second line
 		int lines = 0;
@@ -1195,7 +1196,7 @@ public class Clang {
 		foreach (Job job in jobs) {
 			Job current = job;
 			Msg.Print("clang: " + current.Cmd + " " + current.Args, Msg.LogLevels.Verbose);
-			tool.QueueCommand(current.Cmd, current.Args, current.Label, (ref ToolResult r) => {
+			tool.QueueCommand(FindTool(current.Cmd) ?? current.Cmd, current.Args, current.Label, (ref ToolResult r) => {
 				// The callbacks run one at a time under the lock of the tool; a result arriving after the
 				// batch ended (a process killed by the cancellation that still reported) is ignored
 				lock (sync) {
@@ -1674,7 +1675,7 @@ public class Clang {
 			Tool tool = new Tool("clang");
 			tool.Timeout = Options.Timeout;
 			Msg.Print("clang: " + Options.ReadObj + " --symbols @" + responsefile, Msg.LogLevels.Verbose);
-			r = tool.CommandSync(Options.ReadObj, "--symbols @" + Q(responsefile));
+			r = tool.CommandSync(FindTool(Options.ReadObj) ?? Options.ReadObj, "--symbols @" + Q(responsefile));
 		} finally {
 			try {
 				File.Delete(responsefile);
@@ -1907,7 +1908,7 @@ public class Clang {
 		try {
 			Tool t = new Tool("clang");
 			t.Timeout = 20000;
-			ToolResult r = t.CommandSync(Options.CXX, "-dumpmachine");
+			ToolResult r = t.CommandSync(FindTool(Options.CXX) ?? Options.CXX, "-dumpmachine");
 			if (r.ExitCode == 0)
 				triple = (Lines(r.Stdout).FirstOrDefault() ?? string.Empty).Trim();
 		} catch (Exception ex) {
@@ -1922,47 +1923,10 @@ public class Clang {
 		return triple;
 	}
 
-	/// <summary>The tools found, by name, once per run.</summary>
-	private static readonly Dictionary<string, string?> FoundTools = new Dictionary<string, string?>();
-
-	/// <summary>
-	/// The full path of a tool: a path is checked as it is, a name searched on the PATH (with the
-	/// extensions of PATHEXT on Windows). Null when it is not found.
-	/// </summary>
+	/// <summary>Resolve against the calling script's current environment, including toolchain changes.</summary>
 	private static string? FindTool(string tool) {
-		lock (FoundTools) {
-			if (FoundTools.TryGetValue(tool, out string? known))
-				return known;
-		}
-		string? found = null;
-		if (tool.Contains('/') || tool.Contains('\\')) {
-			if (File.Exists(tool))
-				found = Path.GetFullPath(tool);
-		} else {
-			List<string> extensions = new List<string> { string.Empty };
-			if (Host.IsWindows()) {
-				string pathext = Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT";
-				extensions.AddRange(pathext.Split(';').Where(e => e.Length > 0));
-			}
-			string path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-			foreach (string dir in path.Split(Path.PathSeparator)) {
-				if (dir.Length == 0)
-					continue;
-				foreach (string ext in extensions) {
-					string candidate = Path.Combine(dir.Trim('"'), tool + ext);
-					if (File.Exists(candidate)) {
-						found = candidate;
-						break;
-					}
-				}
-				if (found != null)
-					break;
-			}
-		}
-		lock (FoundTools) {
-			FoundTools[tool] = found;
-		}
-		return found;
+		KList paths = Env.Which(tool);
+		return paths.Count() == 0 ? null : paths[0].ToString();
 	}
 
 	// --------------------------------------------------------------------------------------------
@@ -2104,6 +2068,11 @@ public class Clang {
 		if (lines[1].Substring(8) != commandHash) {
 			Msg.Print("clang: the command of " + output + " changed, it will be built", Msg.LogLevels.Verbose);
 			return false;
+		}
+		if (source != null && inputs != null) {
+			var recorded = lines.Skip(2).Select(line => line.Split('\t').Last()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+			if (!recorded.SetEquals(inputs.Append(Path.GetFullPath(source))))
+				return false;
 		}
 		bool refresh = false;
 		for (int l = 2; l < lines.Length; l++) {
@@ -2300,32 +2269,41 @@ public class Clang {
 	/// file next to the script or in an include directory.
 	/// </summary>
 	private List<string> ResourceInputs(string rc) {
-		List<string> inputs = new List<string>();
-		if (!File.Exists(rc))
-			return inputs;
-		string folder = Path.GetDirectoryName(rc) ?? string.Empty;
-		List<string> dirs = new List<string> { folder };
-		dirs.AddRange(Options.IncludeDirs.Select(d => (string)RealPath(d)));
-		foreach (string raw in File.ReadAllLines(rc)) {
-			string line = raw.Trim();
-			if (line.StartsWith("//"))
-				continue;
-			foreach (Match m in ResourceName.Matches(line)) {
-				string name = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-				foreach (string d in dirs) {
-					string candidate = Path.Combine(d, name.Replace("\\\\", "\\"));
-					if (File.Exists(candidate)) {
-						inputs.Add(Path.GetFullPath(candidate));
+		var inputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var includeDirs = Options.IncludeDirs.Select(d => (string)RealPath(d)).ToList();
+		void Scan(string source) {
+			if (!visited.Add(source) || !File.Exists(source))
+				return;
+			string folder = Path.GetDirectoryName(source) ?? string.Empty;
+			foreach (string raw in File.ReadLines(source)) {
+				string line = raw.TrimStart();
+				if (line.StartsWith("//"))
+					continue;
+				bool include = Regex.IsMatch(line, @"^#\s*include\s*[""<]");
+				foreach (Match match in ResourceName.Matches(line)) {
+					string name = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+					foreach (string dir in includeDirs.Prepend(folder)) {
+						string candidate = Path.Combine(dir, name.Replace("\\\\", "\\"));
+						if (!File.Exists(candidate))
+							continue;
+						string full = Path.GetFullPath(candidate);
+						inputs.Add(full);
+						if (include)
+							Scan(full);
 						break;
 					}
+					if (include)
+						break;
 				}
 			}
 		}
-		return inputs;
+		Scan(Path.GetFullPath(rc));
+		return inputs.ToList();
 	}
 
 	/// <summary>A quoted name or an angle bracket include of a resource script.</summary>
-	private static readonly Regex ResourceName = new Regex("\"([^\"]+)\"|#include\\s*<([^>]+)>", RegexOptions.Compiled);
+	private static readonly Regex ResourceName = new Regex("\"([^\"]+)\"|#\\s*include\\s*<([^>]+)>", RegexOptions.Compiled);
 
 	// --------------------------------------------------------------------------------------------
 	// Shared objects

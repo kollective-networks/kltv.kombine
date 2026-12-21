@@ -88,13 +88,15 @@ namespace Kltv.Kombine.Api
 					i++;
 					continue;
 				}
-				if (line.StartsWith("---"))
-				{
-					YamlObject entry = new YamlObject("object");
-					i = parseObject(ref entry, lines, i + 1, lines.Length, 0);
-					addValue(ref obj, entry);
+				if (line == "..." || line.StartsWith("%")) {
+					i++;
+					continue;
 				}
-				i++;
+				if (line.StartsWith("---"))
+					i++;
+				YamlObject entry = new YamlObject("object");
+				i = parseObject(ref entry, lines, i, lines.Length, 0);
+				addValue(ref obj, entry);
 			}
 			return obj;
 		}

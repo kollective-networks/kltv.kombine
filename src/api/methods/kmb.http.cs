@@ -65,63 +65,7 @@ namespace Kltv.Kombine.Api {
 		/// <param name="executable">If the downloaded file must be executable (Files.SetExecutable; nothing to do on Windows).</param>
 		/// <returns>True if file was downloaded, false otherwise.</returns>
 		public static bool DownloadFile(string uri, string path, Dictionary<string, string>? headers = null, bool? showprogress = null, bool executable = false) {
-			LastError = ApiError.None;
-			HttpClient client = new HttpClient();
-			if (headers != null) {
-				foreach (var header in headers) {
-					client.DefaultRequestHeaders.Add(header.Key, header.Value);
-				}
-			}
-			// Create download folder if does not exists
-			string? npath = Path.GetDirectoryName(path);
-			if (npath != null){
-				if(Folders.Create(npath) == false) {
-					Msg.PrintWarningMod("Error creating folder to store the download (maybe exist): "+path,".http",Msg.LogLevels.Verbose);
-				}
-			}
-			// Progress line: the configured reporter or the engine default, unless silenced
-			bool show = showprogress ?? ShowProgress;
-			ITaskProgress? reporter = show ? (Progress ?? Api.Progress.Default) : null;
-			DownloadProgress tracker = new DownloadProgress(reporter, 1);
-			reporter?.Start("Downloading " + Path.GetFileName(path));
-			// And download the file.
-			bool ok = true;
-			try {
-				using (var file = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read)) {
-					client.DownloadDataAsync(uri, file, tracker.Changed).Wait();
-				}
-				LastReturnCode = 200;
-				LastResponse = "";
-			} catch(Exception e){
-				// Unwrap the aggregate exception to reach the real cause and, if it carries
-				// an HTTP status code, store it so the script can inspect LastReturnCode.
-				Exception cause = e;
-				if (e is AggregateException ae && ae.InnerException != null)
-					cause = ae.InnerException;
-				Msg.PrintErrorMod("Error downloading file: "+cause.Message,".http",Msg.LogLevels.Verbose);
-				if (cause is HttpRequestException hre && hre.StatusCode.HasValue)
-					LastReturnCode = (int)hre.StatusCode.Value;
-				else
-					LastReturnCode = -1;
-				LastResponse = "";
-				FailWith(cause, uri);
-				ok = false;
-			}
-			if (!ok) {
-				reporter?.Finish("failed", ProgressOutcome.Error);
-				// Do not leave a partial/empty file behind on a failed download
-				if (Files.Exists(path))
-					Files.Delete(path);
-				return false;
-			}
-			if (executable && !Files.SetExecutable(path)) {
-				LastError = Files.LastError;
-				reporter?.Finish("failed", ProgressOutcome.Error);
-				return false;
-			}
-			reporter?.Report(1.0);
-			reporter?.Finish("done");
-			return true;
+			return DownloadFiles(new[] { uri }, new[] { path }, headers, showprogress, executable);
 		}
 
 		/// <summary>
@@ -142,84 +86,49 @@ namespace Kltv.Kombine.Api {
 				LastError = new ApiError(ErrorCode.InvalidArgument, "The number of uris and paths must be the same", uris.Length + " uris, " + paths.Length + " paths");
 				return false;
 			}
-			HttpClient client = new HttpClient();
-			if (headers != null) {
-				foreach (var header in headers) {
-					client.DefaultRequestHeaders.Add(header.Key, header.Value);
-				}
-			}
-			for(int i = 0; i < uris.Length; i++){
-				// Create download folders if does not exists
-				string? npath = Path.GetDirectoryName(paths[i]);
-				if (npath != null){
-					if(Folders.Create(npath) == false) {
-						Msg.PrintWarningMod("Error creating folder to store the download (maybe exist): "+paths[i],".http",Msg.LogLevels.Verbose);
-					}
-				}
-			}
-			// Progress line: the configured reporter or the engine default, unless silenced.
-			// One line for the whole batch, reporting the average of the streams.
 			bool show = showprogress ?? ShowProgress;
 			ITaskProgress? reporter = show ? (Progress ?? Api.Progress.Default) : null;
-			DownloadProgress tracker = new DownloadProgress(reporter, uris.Length);
-			reporter?.Start("Downloading " + uris.Length + " files");
-			// And download the files.
-			bool bres;
-			List<Stream> StreamList = new List<Stream>();
-			try{
-				List<Task> DownloadList = new List<Task>();
-				for (int i = 0; i < uris.Length;i++){
-					Stream file = new FileStream(paths[i], FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
-					StreamList.Add(file);
-					DownloadList.Add(client.DownloadDataAsync(uris[i], file, tracker.Changed));
-				}
-				bres = Task.WaitAll(DownloadList.ToArray(),-1);
-				if (bres) {
-					LastReturnCode = 200;
-					LastResponse = "";
-				} else {
-					LastReturnCode = -1;
-					LastResponse = "";
-				}
-			} catch(Exception ex){
-				// Unwrap the aggregate exception to reach the real cause and, if it carries
-				// an HTTP status code, store it so the script can inspect LastReturnCode.
-				Exception cause = ex;
-				if (ex is AggregateException ae && ae.InnerException != null)
-					cause = ae.InnerException;
-				Msg.PrintErrorMod("Error downloading files: "+cause.Message,".http",Msg.LogLevels.Verbose);
-				if (cause is HttpRequestException hre && hre.StatusCode.HasValue)
-					LastReturnCode = (int)hre.StatusCode.Value;
-				else
-					LastReturnCode = -1;
-				LastResponse = "";
+			var tracker = new DownloadProgress(reporter, uris.Length);
+			reporter?.Start("Downloading " + (paths.Length == 1 ? Path.GetFileName(paths[0]) : paths.Length + " files"));
+			using var client = new HttpClient();
+			LastResponse = "";
+			try {
+				if (headers != null)
+					foreach (var header in headers)
+						client.DefaultRequestHeaders.Add(header.Key, header.Value);
+				string[] targets = paths.Select(path => Path.GetFullPath(path)).ToArray();
+				var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+				if (targets.Distinct(comparer).Count() != targets.Length)
+					throw new ArgumentException("Duplicate download destination");
+				Task.WhenAll(targets.Select((path, i) => DownloadToFile(client, uris[i], path, tracker, executable)))
+					.GetAwaiter().GetResult();
+				LastReturnCode = 200;
+			} catch (Exception cause) {
+				LastReturnCode = cause is HttpRequestException error && error.StatusCode.HasValue ? (int)error.StatusCode.Value : -1;
 				FailWith(cause, string.Join(", ", uris));
 				reporter?.Finish("failed", ProgressOutcome.Error);
 				return false;
-			} finally {
-				// Dispose all streams, also on failure, to not leave the files locked
-				for(int i = 0; i < StreamList.Count;i++){
-					StreamList[i].Dispose();
-				}
-			}
-			if (bres == false){
-				Msg.PrintErrorMod("Error downloading files.",".http",Msg.LogLevels.Verbose);
-				LastError = new ApiError(ErrorCode.Failed, "The downloads did not complete", string.Join(", ", uris));
-				reporter?.Finish("failed", ProgressOutcome.Error);
-				return false;
-			}
-			if (executable) {
-				foreach (string path in paths) {
-					if (!Files.SetExecutable(path)) {
-						LastError = Files.LastError;
-						reporter?.Finish("failed", ProgressOutcome.Error);
-						return false;
-					}
-				}
 			}
 			reporter?.Report(1.0);
 			reporter?.Finish("done");
 			return true;
+		}
+
+		private static async Task DownloadToFile(HttpClient client, string uri, string target, DownloadProgress tracker, bool executable) {
+			string folder = Path.GetDirectoryName(target) ?? throw new ArgumentException("Missing download folder");
+			Directory.CreateDirectory(folder);
+			string temp = Path.Combine(folder, Path.GetRandomFileName());
+			var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+			try {
+				using (stream)
+					await client.DownloadDataAsync(uri, stream, tracker.Changed).ConfigureAwait(false);
+				if (executable && !Files.SetExecutable(temp))
+					throw new IOException(Files.LastError.Message);
+				File.Move(temp, target, true);
+			} finally {
+				if (File.Exists(temp))
+					Files.Delete(temp);
+			}
 		}
 
 		/// <summary>

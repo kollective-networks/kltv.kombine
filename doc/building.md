@@ -121,7 +121,8 @@ the reopened changelog on top of that: it would tag other source than the packag
 (the process killed) leaves its backup, which the next run restores first.
 A tag `Release-<version>` that already exists must be on the release commit of the packages (the
 commit on top of the one they were built from), whatever HEAD is: the resume and the Git stage stop
-on a tag anywhere else instead of pushing it. The backup of `src/version.cs` is restored only while
+on a tag anywhere else instead of pushing it. The release commit must have the expected subject, a single parent and only a changelog change. The checkpoint records each package name, size and SHA-256 digest. Resume verifies the entire set before any commit or push. Earlier checkpoints require a rebuild with `mkb release restart`.
+The backup of `src/version.cs` is restored only while
 the file is still its stamped copy: a file edited since stops the release until one of the two is
 kept, and with `check` nothing is restored or deleted, the backup only reported.
 

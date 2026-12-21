@@ -23,10 +23,15 @@ int test(string[] args){
 	Msg.Print("");
 	Msg.Print("Downloading MSYS2 package");
 	bool result = Http.DownloadFile("https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-openssl-3.6.0-1-any.pkg.tar.zst", "openssl.tar.zst");
+	if (!result)
+		Msg.PrintAndAbort("MSYS2 download failed: " + Http.LastError);
 
 	Msg.Print("Extracting MSYS2 package");
-	Compress.Tar.Decompress("openssl.tar.zst", "openssl/",true);
-	File.Delete("openssl.tar.zst");
+	if (!Compress.Tar.Decompress("openssl.tar.zst", "openssl/", true))
+		Msg.PrintAndAbort("MSYS2 extraction failed: " + Compress.Tar.LastError);
+	Files.Delete("openssl.tar.zst");
+	if (!Files.Exists("openssl/ucrt64/lib/libssl.a") || !Files.Exists("openssl/ucrt64/lib/libcrypto.a"))
+		Msg.PrintAndAbort("The extracted MSYS2 package is missing its OpenSSL libraries.");
 
 	Msg.Print("Doing a testing build against the msys2 library");
 	Kombine("msys2.build.csx","build",args);

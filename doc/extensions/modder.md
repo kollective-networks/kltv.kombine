@@ -92,8 +92,10 @@ written and the folders created for it. Then:
 - a project file that is not its original byte for byte (a local format, CRLF line ends, that
   `Compare` accepts) is kept: the apply copies it to the folder `<journal>.kept` before writing,
   with its SHA-256 in the journal, and `RemoveMod` gives back that copy, not the original. A copy
-  missing or changed stops the remove before anything is written. The folder is removed with the
+  missing or changed stops the remove before anything is written. Only recorded backups are deleted. The folder is removed when empty with the
   journal.
+An existing addition requires evidence of a prior apply, even when its bytes match the mod.
+Without a journal, repeat the apply on the same Modder instance.
 
 Change `Compare` between `Exact` and the others only with no journal open: the journal records
 which one it was written with.

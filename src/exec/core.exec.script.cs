@@ -548,12 +548,8 @@ string ParentScriptFolder { get { return Folders.ParentScriptFolder; } }
 				// TODO: Check if we need to use it.
 			}
 			// Initialize the syntax tree to use
-			// TODO: Review if we need to add additional parse options.
-			// For example preprocessor names, etc.
-			SyntaxTree syntaxTree = SyntaxFactory.ParseSyntaxTree(
-										scriptText+InjectedCode,
-										new CSharpParseOptions(	kind: SourceCodeKind.Script,
-																languageVersion: LanguageVersion.Latest));
+			var source = Microsoft.CodeAnalysis.Text.SourceText.From(scriptText + InjectedCode, System.Text.Encoding.UTF8);
+			SyntaxTree syntaxTree = CSharpSyntaxTree.ParseText(Modules.ActiveSource(source), Modules.ScriptOptions);
 			// Initialize metadata references
 			// We include in the metadata references all the current loaded assemblies.
 			// This is nice to debug but we should control what we allow and what we don't from script perspective.

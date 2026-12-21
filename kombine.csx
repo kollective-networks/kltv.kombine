@@ -149,10 +149,10 @@ int release(string[] args) {
 	if (Has("restart") && Files.Exists(StateFile)) {
 		// With check nothing is deleted: the checks run as if it were discarded
 		if (Has("check")) {
-			Msg.PrintWarning("restart would discard the public release of " + PendingRelease() + " in progress (check only: kept).");
+			Msg.PrintWarning("restart would discard the public release of " + StateLine(0) + " in progress (check only: kept).");
 		} else {
-			Msg.PrintWarning("The public release of " + PendingRelease() + " in progress is discarded.");
-			Files.Delete(StateFile);
+			Msg.PrintWarning("The public release of " + StateLine(0) + " in progress is discarded.");
+			DeleteReleaseState();
 		}
 		Discarded = true;
 	}
@@ -213,13 +213,13 @@ void ReleasePublic(bool checkOnly, bool skipTests) {
 		// The candidate is tested, not the engine running this script
 		if (!skipTests)
 			RunTests();
-		Files.WriteTextFile(StateFile, version + "\n" + commit + "\n");
+		SaveReleaseState(version, commit);
 	}
 	DateChangelog(version);
 	CommitTagPush(version);
 	PublishOnGithub(github, version);
 	ReopenChangelog();
-	Files.Delete(StateFile);
+	DeleteReleaseState();
 	Msg.Print("");
 	Msg.Print("Release " + version + " published.");
 }
@@ -252,8 +252,10 @@ void Preflight(Github github, bool resuming, string version) {
 	if (Git.LastStatus.Behind > 0)
 		Msg.PrintAndAbort("main is " + Git.LastStatus.Behind + " commits behind " + Git.LastStatus.Upstream + ": pull first.");
 	Msg.Print("Repository: main, nothing uncommitted, " + Git.LastStatus.Ahead + " commits to push.");
-	if (resuming)
+	if (resuming) {
 		CheckResumedSource(version);
+		VerifyPackages(version, PendingCommit());
+	}
 	// The version: Major.Minor and HexVersion agree, and not older than the last release
 	string source = Files.ReadTextFile("src/version.cs");
 	string major = ExtractBetween(source, "public static string Major = \"", "\";");
@@ -304,31 +306,31 @@ void CheckResumedSource(string version) {
 	// A tag of the version, whatever HEAD is, must be on the release commit of the packages: the
 	// commit on top of the one they were built from. The tag stage reuses an existing tag
 	string tagged = Git.RevParse(".", "refs/tags/Release-" + version + "^{commit}") ? Git.LastRevParse : "";
-	if (tagged != "" && !OnBuilt(tagged, built))
+	if (tagged != "" && !ChangelogCommit(tagged, built, subject))
 		Msg.PrintAndAbort("The tag Release-" + version + " is on " + tagged + ", and the packages were built from " + built + ": the tag would publish other source. Delete the tag (git tag -d Release-" + version + "), or build again with 'mkb release restart'.");
 	Git.Info(".");
 	string head = Git.LastInfo.Commit;
-	bool ok = head == built;
+	bool ok = head == built && tagged == "";
 	if (!ok) {
-		// The release commit: the tag's commit once tagged, else HEAD with the release subject
-		string release = "";
-		if (tagged != "")
-			release = tagged;
-		else if (Git.LastInfo.Subject == subject)
-			release = head;
-		bool onBuilt = release != "" && Git.RevParse(".", release + "^") && Git.LastRevParse == built;
-		bool headIsRelease = head == release;
-		bool headReopens = Git.LastInfo.Subject == "Open the unreleased section of the changelog" && Git.RevParse(".", "HEAD^") && Git.LastRevParse == release;
-		ok = onBuilt && (headIsRelease || headReopens);
+		string release = tagged != "" ? tagged : head;
+		ok = ChangelogCommit(release, built, subject)
+			&& (head == release || ChangelogCommit(head, release, "Open the unreleased section of the changelog"));
 	}
 	if (!ok)
 		Msg.PrintAndAbort("The packages of " + version + " were built from " + built + ", and HEAD is " + head + " ('" + Git.LastInfo.Subject + "'): resuming would tag other source. Check out " + built + ", or build again with 'mkb release restart'.");
 	Msg.Print("Source: the packages of " + version + " were built from " + built + (tagged != "" ? ", tagged on its release commit " + tagged : "") + ".");
 }
 
-/// <summary>True when a commit is the one on top of the commit the packages were built from.</summary>
-bool OnBuilt(string commit, string built) {
-	return built != "" && Git.RevParse(".", commit + "^") && Git.LastRevParse == built;
+/// <summary>Only a single-parent commit with the expected subject and just the changelog can follow a build.</summary>
+bool ChangelogCommit(string commit, string parent, string subject) {
+	if (commit == "" || parent == "")
+		return false;
+	var git = new Tool("release");
+	var info = git.CommandSync("git", new[] { "show", "-s", "--format=%P%n%s", commit, "--" });
+	if (info.ExitCode != 0 || string.Concat(info.Stdout).Replace("\r", "").TrimEnd() != parent + "\n" + subject)
+		return false;
+	var diff = git.CommandSync("git", new[] { "diff", "--name-only", "--no-renames", parent, commit, "--" });
+	return diff.ExitCode == 0 && string.Concat(diff.Stdout).Trim() == "changelog.md";
 }
 
 /// <summary>
@@ -356,12 +358,17 @@ void RunTests() {
 /// <returns>The version built.</returns>
 string Package() {
 	Stage("Packages");
-	Folders.Delete(PackageFolder, true);
-	Folders.Create(PackageFolder);
+	if (Folders.Exists(PackageFolder) && !Folders.Delete(PackageFolder, true))
+		Msg.PrintAndAbort("Cannot clear package folder: " + Folders.LastError);
+	if (!Folders.Create(PackageFolder))
+		Msg.PrintAndAbort("Cannot create package folder: " + Folders.LastError);
 	string version = StampVersion();
 	Msg.Print("Version " + version);
-	Folders.SetCurrentFolder("src/", true);
+	bool entered = false;
 	try {
+		entered = Folders.SetCurrentFolder("src/", true);
+		if (!entered)
+			Msg.PrintAndAbort("Cannot enter source folder: " + Folders.LastError);
 		foreach (var t in Targets) {
 			Msg.Print("Building for " + t.Name);
 			Dotnet("build -c Release -r " + t.Rid);
@@ -385,7 +392,8 @@ string Package() {
 			PackTool(t.Rid, t.Tool, "../" + PackageFolder + t.Single);
 		}
 	} finally {
-		Folders.CurrentFolderPop();
+		if (entered)
+			Folders.CurrentFolderPop();
 		RestoreVersionFile();
 	}
 	foreach (string p in Packages())
@@ -464,14 +472,13 @@ void CommitTagPush(string version) {
 	if (Git.RevParse(".", "refs/tags/" + tag + "^{commit}")) {
 		// Reused only on the release commit of the packages
 		string tagged = Git.LastRevParse;
-		if (!OnBuilt(tagged, PendingCommit()))
+		if (!ChangelogCommit(tagged, PendingCommit(), subject))
 			Msg.PrintAndAbort("Tag " + tag + " exists on " + tagged + ", which is not the release commit of the packages built from " + PendingCommit() + ": not pushed.");
 		Msg.Print("Tag " + tag + " exists already, on the release commit.");
 	} else {
 		// The tag goes on the release commit, never on whatever HEAD is
-		Git.Info(".");
-		if (Git.LastInfo.Subject != subject)
-			Msg.PrintAndAbort("HEAD is not the release commit ('" + Git.LastInfo.Subject + "'): tag " + tag + " not created.");
+		if (!Git.Info(".") || !ChangelogCommit(Git.LastInfo.Commit, PendingCommit(), subject))
+			Msg.PrintAndAbort("HEAD is not the changelog commit for this build. Tag " + tag + " not created.");
 		if (!Git.Tag(".", tag, new TagOptions { Message = subject }))
 			Msg.PrintAndAbort("Tag " + tag + " not created: " + Git.LastError.Message);
 		Msg.Print("Tagged: " + tag);
@@ -538,9 +545,49 @@ void ReopenChangelog() {
 /// <summary>True once 'restart' discarded the release in progress (with check: as if discarded, the state kept).</summary>
 bool Discarded = false;
 
+/// <summary>Identifies the complete set of tested packages, in upload order.</summary>
+string ReleaseState(string version, string commit) {
+	var lines = new List<string> { version, commit };
+	foreach (string file in Packages()) {
+		string hash = Files.Hash(file);
+		if (hash == "")
+			Msg.PrintAndAbort("Cannot verify package " + file + ": " + Files.LastError);
+		lines.Add(Path.GetFileName(file) + "\t" + new FileInfo(file).Length + "\t" + hash);
+	}
+	return string.Join("\n", lines) + "\n";
+}
+
+void SaveReleaseState(string version, string commit) {
+	string state = ReleaseState(version, commit);
+	string temp = StateFile + "." + Guid.NewGuid().ToString("N");
+	try {
+		if (!Files.WriteTextFile(temp, state))
+			Msg.PrintAndAbort("Cannot save the release checkpoint: " + Files.LastError);
+		File.Move(temp, StateFile);
+		Discarded = false;
+	} finally {
+		if (Files.Exists(temp))
+			Files.Delete(temp);
+	}
+}
+
+void VerifyPackages(string version, string commit) {
+	string expected = Files.ReadTextFile(StateFile).ToString().Replace("\r\n", "\n");
+	if (expected != ReleaseState(version, commit))
+		Msg.PrintAndAbort("The packages differ from the checkpoint or it predates package verification. Restore the original packages or run 'mkb release restart'.");
+}
+
+void DeleteReleaseState() {
+	if (!Files.Delete(StateFile))
+		Msg.PrintAndAbort("Cannot remove the release checkpoint: " + Files.LastError);
+}
+
 /// <summary>The version of a public release in progress (its packages built), or empty.</summary>
 string PendingRelease() {
-	return StateLine(0);
+	string version = StateLine(0);
+	if (!Discarded && Files.Exists(StateFile) && version == "")
+		Msg.PrintAndAbort("The release checkpoint is empty or unreadable. Recover it or run 'mkb release restart'.");
+	return version;
 }
 
 /// <summary>The commit the packages of the release in progress were built from, or empty.</summary>
@@ -573,12 +620,16 @@ string StampVersion() {
 	string content = Files.ReadTextFile(file);
 	if (!content.Contains("[BUILD]"))
 		Msg.PrintAndAbort("src/version.cs has no [BUILD] placeholder: a stamped copy was committed.");
-	Files.Copy(file, file + ".bak", false);
-	// The prefix follows the year (UTC), so a build in January numbers above one in December
+	// Keep the source recoverable even if a version write fails.
 	string build = GenVersionBuildNumber(DateTime.UtcNow.Year);
 	string version = MajorMinor() + "." + build;
-	Files.WriteTextFile(file, content.Replace("[BUILD]", build));
-	Files.WriteTextFile(VersionFile, version);
+	if (Files.Exists(file + ".bak") || !Files.Copy(file, file + ".bak", false))
+		Msg.PrintAndAbort("Cannot back up " + file + ": " + Files.LastError);
+	if (!Files.WriteTextFile(file, content.Replace("[BUILD]", build)) || !Files.WriteTextFile(VersionFile, version)) {
+		string reason = Files.LastError.Message;
+		RestoreVersionFile();
+		Msg.PrintAndAbort("Cannot stamp version: " + reason);
+	}
 	return version;
 }
 
@@ -588,10 +639,11 @@ string StampVersion() {
 /// </summary>
 void RestoreVersionFile() {
 	string file = "src/version.cs";
-	if (!Files.Exists(file + ".bak"))
-		return;
-	Files.Copy(file + ".bak", file, false);
-	Files.Delete(file + ".bak");
+		string backup = file + ".bak";
+		if (!Files.Copy(backup, file, false) || !Files.Compare(backup, file, Files.CompareOptions.CompareContents))
+			Msg.PrintAndAbort("Cannot restore " + file + " from " + backup + ". Backup retained. " + Files.LastError);
+		if (!Files.Delete(backup))
+			Msg.PrintAndAbort("Restored " + file + " but could not remove its backup: " + Files.LastError);
 }
 
 /// <summary>
@@ -606,7 +658,7 @@ void RecoverVersionFile(bool checkOnly) {
 	string backup = Files.ReadTextFile(file + ".bak").ToString();
 	string current = Files.Exists(file) ? Files.ReadTextFile(file).ToString() : "";
 	// The stamped copy: the backup with a build number in place of the placeholder
-	bool stamped = backup.Contains("[BUILD]") && Regex.IsMatch(current, "^" + Regex.Escape(backup).Replace(Regex.Escape("[BUILD]"), @"\d+") + "$");
+	bool stamped = backup.Contains("[BUILD]") && (current == backup || Regex.IsMatch(current, "^" + Regex.Escape(backup).Replace(Regex.Escape("[BUILD]"), @"\d+") + "$"));
 	if (checkOnly) {
 		Msg.PrintWarning(file + ".bak was left by a build that did not finish" + (stamped ? ": the release restores it" : ", and " + file + " was edited since: the release stops until one of them is kept") + " (check only: nothing restored).");
 		return;

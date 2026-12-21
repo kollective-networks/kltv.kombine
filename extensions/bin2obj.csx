@@ -245,7 +245,7 @@ public class Bin2obj {
 				Line(e.Source, " No changes. Skipping.", null);
 			} else {
 				try {
-					Write(e.Output, (string temp) => GenerateObjectFile(ReadInput(e.Source), e.Symbol, temp));
+					Write(e.Output, temp => GenerateObjectFile(ReadInput(e.Source), e.Symbol, temp));
 					Record(e.Output, generator, inputs);
 					e.Status = EntryStatus.Generated;
 					result.Generated++;
@@ -291,7 +291,7 @@ public class Bin2obj {
 			Line(obj, " No changes. Skipping.", null);
 		} else {
 			try {
-				Write(obj, (string temp) => {
+				Write(obj, temp => {
 					List<byte[]> datas = new List<byte[]>();
 					List<string> names = new List<string>();
 					foreach (Entry e in result.Entries) {
@@ -328,7 +328,8 @@ public class Bin2obj {
 	/// of its path as given, for uniqueness. Unchanged from the previous version.
 	/// </summary>
 	private static string GetVarName(KValue filePath) {
-		string varname = "var" + Path.GetFileName(filePath).Replace('.', '_').Replace('-', '_');
+		string varname = "var" + new string(Path.GetFileName(filePath.ToString())
+			.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 		string objectname = filePath.GetHashCode64().ToString();
 		return varname + objectname;
 	}
@@ -403,10 +404,12 @@ public class Bin2obj {
 	/// Writes an output through a temporary file next to it, moved into place once complete, so a
 	/// failure leaves the previous output as it was and never a partial file.
 	/// </summary>
-	private static void Write(string output, Action<string> writeTo) {
-		string temp = output + ".tmp";
+	private static void Write(string output, Action<Stream> writeTo) {
+		string temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+		var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 		try {
-			writeTo(temp);
+			using (stream)
+				writeTo(stream);
 			File.Move(temp, output, true);
 		} finally {
 			if (File.Exists(temp)) {
@@ -796,7 +799,7 @@ public class Bin2obj {
 	/// Writes the object of one binary: a data section with the bytes, padding on arm64, and the
 	/// size, with a symbol for each.
 	/// </summary>
-	private void GenerateObjectFile(byte[] data, string symbolName, string outputFile) {
+	private void GenerateObjectFile(byte[] data, string symbolName, Stream outputFile) {
 		GenerateObjectFileMultipleSections(new List<byte[]> { data }, new List<string> { symbolName }, outputFile);
 	}
 
@@ -804,7 +807,7 @@ public class Bin2obj {
 	/// Writes the object holding every binary: one data section with every one after the other,
 	/// each followed by its size, with the symbols at their offsets, in the format selected.
 	/// </summary>
-	private void GenerateObjectFileMultipleSections(List<byte[]> datas, List<string> names, string outputFile) {
+	private void GenerateObjectFileMultipleSections(List<byte[]> datas, List<string> names, Stream outputFile) {
 		byte[] section = Layout(datas, names, out List<ObjectSymbol> symbols);
 		switch (Format) {
 			case ObjectFormat.Elf: {
@@ -828,9 +831,8 @@ public class Bin2obj {
 	/// Writes a COFF object with the sections and symbols given. The timestamp of the header is
 	/// zero, so the same data gives the same bytes.
 	/// </summary>
-	private void WriteCoffFile(List<Section> sections, List<Symbol> symbols, string outputFile) {
-		using FileStream fs = new(outputFile, FileMode.Create);
-		using BinaryWriter writer = new(fs);
+	private void WriteCoffFile(List<Section> sections, List<Symbol> symbols, Stream outputFile) {
+		using BinaryWriter writer = new(outputFile, Encoding.UTF8, leaveOpen: true);
 
 		uint symbolTableOffset = (uint)(20 + sections.Count * 40); // After header and section headers
 		foreach (var section in sections) {
@@ -935,9 +937,8 @@ public class Bin2obj {
 	/// Writes a Mach-O 64 bit object with one data section and the symbols given, for the machine
 	/// selected (x64 or arm64).
 	/// </summary>
-	private void WriteMachOFile(byte[] sectionData, List<(string name, uint offset)> symbols, string outputFile) {
-		using FileStream fs = new(outputFile, FileMode.Create);
-		using BinaryWriter writer = new(fs);
+	private void WriteMachOFile(byte[] sectionData, List<(string name, uint offset)> symbols, Stream outputFile) {
+		using BinaryWriter writer = new(outputFile, Encoding.UTF8, leaveOpen: true);
 
 		bool arm64 = Machine == "arm64";
 		int cputype = arm64 ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64;
@@ -1055,7 +1056,7 @@ public class Bin2obj {
 	/// their sizes, and no relocations. Nothing in it depends on the time, so the same data gives
 	/// the same bytes.
 	/// </summary>
-	private void WriteElfFile(byte[] sectionData, List<ObjectSymbol> symbols, string outputFile) {
+	private void WriteElfFile(byte[] sectionData, List<ObjectSymbol> symbols, Stream outputFile) {
 		bool is64 = Machine == "x64" || Machine == "arm64";
 		int ehsize = is64 ? 64 : 52;
 		int shentsize = is64 ? 64 : 40;
@@ -1084,8 +1085,7 @@ public class Bin2obj {
 		ulong shstrtabOffset = strtabOffset + (ulong)strtab.Count;
 		ulong shoff = Align(shstrtabOffset + (ulong)shstrtab.Count, 8);
 
-		using FileStream fs = new(outputFile, FileMode.Create);
-		using BinaryWriter writer = new(fs);
+		using BinaryWriter writer = new(outputFile, Encoding.UTF8, leaveOpen: true);
 		// The ELF header
 		writer.Write(new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', (byte)(is64 ? 2 : 1), 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
 		writer.Write(ET_REL);

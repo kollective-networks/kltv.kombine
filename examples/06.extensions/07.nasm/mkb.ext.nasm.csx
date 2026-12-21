@@ -162,6 +162,14 @@ void TestVersion(){
 	Check("VersionCheck minimum", Show(n.VersionCheck(2, 16, 3)), "true");
 	Check("VersionCheck too new", Show(n.VersionCheck(99, 0, 0)) + ", " + n.LastError.Code, "false, NotSupported");
 	Check("ToolVersion missing tool", Show(Nasm.ToolVersion("no-such-tool-here").Available), "false");
+	var savedEnvironment = Env.Snapshot();
+	try {
+		Env.SetPaths(new KList());
+		Check("hidden by script PATH", Show(Nasm.ToolVersion(n.Options.NASM).Available), "false");
+	} finally {
+		Env.Restore(savedEnvironment);
+	}
+	Check("found again on restored PATH", Show(Nasm.ToolVersion(n.Options.NASM).Available), "true");
 	n.Options.NASM = "no-such-tool-here";
 	Check("Version missing tool", Show(n.Version().Available) + ", " + n.LastError.Code, "false, NotFound");
 	EndBanner();

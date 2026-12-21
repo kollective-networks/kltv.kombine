@@ -170,8 +170,12 @@ Bin2cpp Silent(){
 void TestBasics(){
 	Banner("[1/5] Basics");
 	Bin2cpp c = Silent();
+	string neighbour = Gen + "/a.cpp.tmp";
+	Files.WriteTextFile(neighbour, "caller data");
 	Check("Generate one per file", Show(c.Generate(Inputs("a.bin", "b.bin", "c.bin"), Outputs("a.bin", "b.bin", "c.bin"))), "true");
 	Check("generated", Counts(c), "3 generated, 0 up to date, 0 failed");
+	Check("unrelated temporary preserved", Files.ReadTextFile(neighbour).ToString(), "caller data");
+	Files.Delete(neighbour);
 	Check("symbols", c.Symbols.Count.ToString(), "3");
 	string symbol = c.Symbols[".tmp.bin2cpp.in.a.bin"];
 	Check("symbol in the source", Show(File.ReadAllText(Gen + "/a.cpp").Contains(symbol + "[]") && File.ReadAllText(Gen + "/a.cpp").Contains(symbol + "_size = 100")), "true");
@@ -183,6 +187,9 @@ void TestBasics(){
 	Check("every symbol in the source", Show(c.Symbols.Values.All(s => File.ReadAllText(Single()).Contains(s + "[]"))), "true");
 	Check("single second run", Show(c.Generate(Inputs("a.bin", "b.bin", "c.bin"), Single())) + ", " + Counts(c), "true, 0 generated, 1 up to date, 0 failed");
 	Check("no temporary left", Show(!Directory.EnumerateFiles(Gen, "*.tmp").Any()), "true");
+	Files.Copy(In + "/a.bin", In + "/splash screen.bin", false);
+	Check("generate spaced filename", Show(c.Generate(Inputs("splash screen.bin"), (KValue)(Gen + "/space.cpp"))), "true");
+	Check("valid C++ identifier", Show(c.Symbols.Values.Single().All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_')), "true");
 	EndBanner();
 }
 

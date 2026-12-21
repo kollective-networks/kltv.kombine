@@ -119,7 +119,10 @@ namespace Kltv.Kombine.Api {
 				try {
 					using (ZipArchive archive = ZipFile.Open(outputFile, ZipArchiveMode.Create)) {
 						foreach (ArchiveFile file in files) {
-							archive.CreateEntryFromFile(file.Path, file.Entry, CompressionLevel.Optimal);
+							if (file.Entry.EndsWith('/'))
+								archive.CreateEntry(file.Entry);
+							else
+								archive.CreateEntryFromFile(file.Path, file.Entry, CompressionLevel.Optimal);
 							progress.Entry(file.Size);
 						}
 					}

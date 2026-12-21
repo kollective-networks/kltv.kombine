@@ -17,6 +17,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
+using Microsoft.CodeAnalysis.Text;
 using BinaryPack.Attributes;
 using BinaryPack.Enums;
 using Kltv.Kombine.Api;
@@ -96,7 +97,6 @@ namespace Kltv.Kombine {
 		/// <summary>The kind of the last failure reported by Get: NotSupported for a version the engine does not have, Failed otherwise.</summary>
 		internal static ErrorCode FailureCode { get; private set; } = ErrorCode.Failed;
 
-		private static readonly Regex LoadDirective = new Regex(@"^\s*#load\s+""([^""]+)""", RegexOptions.Compiled);
 		private static readonly Regex ModulePragma = new Regex(@"^\s*#pragma\s+kombine\s+module\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
 		/// <summary>The prefix of every module assembly name, so the consumers reference their own modules only.</summary>
@@ -149,6 +149,28 @@ namespace Kltv.Kombine {
 			return byPath.ContainsKey(System.IO.Path.GetFullPath(path));
 		}
 
+		internal static readonly CSharpParseOptions ScriptOptions = new CSharpParseOptions(
+			languageVersion: LanguageVersion.Latest, kind: SourceCodeKind.Script);
+
+		// Roslyn requests source text even for an inactive #load. Remove its directive marker
+		// before compilation, keeping line and column numbers intact in scripts and helpers.
+		internal static SourceText ActiveSource(SourceText source) {
+			string text = source.ToString();
+			if (!text.Contains("#load") || !text.Contains("#if") && !Regex.IsMatch(text, @"#\s+if\b"))
+				return source;
+			var root = CSharpSyntaxTree.ParseText(source, ScriptOptions).GetCompilationUnitRoot();
+			var changes = new List<TextChange>();
+			foreach (SyntaxTrivia trivia in root.DescendantTrivia()) {
+				if (trivia.GetStructure() is LoadDirectiveTriviaSyntax { IsActive: false } load)
+					changes.Add(new TextChange(load.HashToken.Span, " "));
+				else if (trivia.IsKind(SyntaxKind.DisabledTextTrivia)) {
+					foreach (Match match in Regex.Matches(trivia.ToString(), @"(?m)^[ \t]*(#)\s*load\b"))
+						changes.Add(new TextChange(new TextSpan(trivia.SpanStart + match.Groups[1].Index, 1), " "));
+				}
+			}
+			return changes.Count == 0 ? source : source.WithChanges(changes);
+		}
+
 		/// <summary>
 		/// Resolves the #load lines of a file (a script, a helper or a module), the way the source resolver
 		/// does, and prepares what the loading compilation needs: the modules to reference, in dependency
@@ -171,11 +193,11 @@ namespace Kltv.Kombine {
 			if (!visiting.Add(full))
 				return true;
 			bool ok = true;
-			foreach (string raw in text.Split('\n')) {
-				Match m = LoadDirective.Match(raw);
-				if (!m.Success)
+			var root = CSharpSyntaxTree.ParseText(text, ScriptOptions, file).GetCompilationUnitRoot();
+			foreach (SyntaxTrivia trivia in root.DescendantTrivia()) {
+				if (trivia.GetStructure() is not LoadDirectiveTriviaSyntax load || !load.IsActive || load.File.IsMissing)
 					continue;
-				string reference = m.Groups[1].Value;
+				string reference = load.File.ValueText;
 				// A remote file resolves to its cached copy, fetched by the rules of the resolver
 				bool remote = reference.StartsWith("http://") || reference.StartsWith("https://");
 				string? resolved = Folders.ResolveFilename(reference, baseDir, scriptDir);

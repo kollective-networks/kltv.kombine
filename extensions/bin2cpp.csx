@@ -330,9 +330,11 @@ public class Bin2cpp {
 	/// failure leaves the previous output as it was and never a partial file.
 	/// </summary>
 	private static void Write(string output, Action<StreamWriter> content) {
-		string temp = output + ".tmp";
+		string temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+		var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 		try {
-			using (StreamWriter writer = new StreamWriter(temp, false, new UTF8Encoding(false))) {
+			using (stream)
+			using (StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(false))) {
 				content(writer);
 			}
 			File.Move(temp, output, true);
@@ -351,7 +353,8 @@ public class Bin2cpp {
 	/// of its path as given, for uniqueness. Unchanged from the previous version.
 	/// </summary>
 	private static string GetVarName(KValue filePath) {
-		string varname = "var" + Path.GetFileName(filePath).Replace('.', '_').Replace('-', '_');
+		string varname = "var" + new string(Path.GetFileName(filePath.ToString())
+			.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
 		string objectname = filePath.GetHashCode64().ToString();
 		return varname + objectname;
 	}

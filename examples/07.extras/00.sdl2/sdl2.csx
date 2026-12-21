@@ -11,6 +11,7 @@
 //
 #load "extensions/clang.csx"
 #load "extensions/git.csx"
+#load "../../mkb.results.csx"
 
 // Remember, this is just used for intellisense, nothing else
 #r "../../../out/bin/win-x64/debug/mkb.dll"
@@ -71,10 +72,12 @@ int build(string[] args){
 	// Download SDL2 library from github
 	if (Folders.Exists("sdl.github/")) {
 		Msg.Print("Updating SDL2 sources");
-		Git.Pull(CurrentScriptFolder+"/sdl.github/");
+		if (!Git.Pull(CurrentScriptFolder + "/sdl.github/"))
+			Msg.PrintAndAbort("SDL2 update failed: " + Git.LastError);
 	} else {
 		Msg.Print("Cloning SDL2 sources");
-		Git.Clone("https://github.com/libsdl-org/SDL.git","sdl.github/","release-2.30.x");
+		if (!Git.Clone("https://github.com/libsdl-org/SDL.git", "sdl.github/", "release-2.30.x"))
+			Msg.PrintAndAbort("SDL2 clone failed: " + Git.LastError);
 	}
 	// Create an instance of the clang tool.
 	Clang clang = new Clang();
@@ -98,6 +101,9 @@ int build(string[] args){
 	clang.Compile(src, objs);
 	// Use the librarian to generate a static library
 	clang.Librarian(objs, OutputLib + Name + clang.Options.LibExtension);
+	if (clang.LastLibrarian == null || !Files.Exists(clang.LastLibrarian.Output))
+		Msg.PrintAndAbort("SDL2 library was not produced.");
+	TestResult("OK", "SDL2 static library");
 	Msg.PrintTask("Building static library: " + Name +" ");
 	Msg.PrintTaskSuccess(" done");
 	return 0;

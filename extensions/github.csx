@@ -353,10 +353,12 @@ public class Github {
 		get {
 			Resolve();
 			if (!loginKnown && resolvedToken.Length > 0 && signInFailure == null) {
-				loginKnown = true;
+				Begin();
 				GithubUser? user = FetchUser();
-				if (user != null)
+				if (user != null) {
 					login = user.Login;
+					loginKnown = true;
+				}
 			}
 			return login;
 		}
@@ -383,6 +385,7 @@ public class Github {
 	private void Resolve() {
 		if (resolved)
 			return;
+		Forget();
 		resolved = true;
 		if (token.Length > 0) {
 			Use(token, GithubAuthSource.Token);
@@ -426,13 +429,21 @@ public class Github {
 			return;
 		}
 		Use(found, from);
-		// The account check: once, kept
-		GithubUser? user = FetchUser();
+		// FetchUser calls Ready recursively. Only the in-flight check may use this token.
+		GithubUser? user;
+		try {
+			user = FetchUser();
+		} catch {
+			Forget();
+			throw;
+		}
 		if (user == null) {
 			GithubError e = LastError;
 			signInFailure = new GithubError { Kind = e.Kind == GithubErrorKind.None ? GithubErrorKind.Failed : e.Kind, Status = e.Status, Method = e.Method, Url = e.Url, Reset = e.Reset,
 				Message = "the account check of the token from " + from + " failed" + (e.Message.Length > 0 ? ": " + e.Message : "") };
 			resolvedToken = "";
+			if (e.Kind == GithubErrorKind.Network || e.Kind == GithubErrorKind.RateLimited || e.Status >= 500 || e.Status == 408)
+				resolved = false;
 			return;
 		}
 		login = user.Login;
@@ -930,7 +941,12 @@ public class Github {
 	/// <summary>The account of the token (GET /user): Login and Name. Null on failure.</summary>
 	public GithubUser? GetUser() {
 		Begin();
-		return FetchUser();
+		GithubUser? user = FetchUser();
+		if (user != null) {
+			login = user.Login;
+			loginKnown = true;
+		}
+		return user;
 	}
 
 	private GithubUser? FetchUser() {

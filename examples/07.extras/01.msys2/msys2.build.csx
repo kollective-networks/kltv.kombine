@@ -10,6 +10,7 @@
 // Use the clang extension
 //
 #load "extensions/clang.csx"
+#load "../../mkb.results.csx"
 
 // Remember, this is just used for intellisense, nothing else
 #r "../../../out/bin/win-x64/debug/mkb.dll"
@@ -107,6 +108,10 @@ int build(string[] args){
 	clang.Options.Libraries = Libraries;
 	clang.Options.SwitchesLD = LinkerFlags;
 	clang.Linker(objs, OutputBin + Name + clang.Options.BinaryExtension);
+	bool linked = Files.Exists(OutputBin + Name + clang.Options.BinaryExtension);
+	TestResult(linked ? "OK" : "FAILED", "MSYS2 executable");
+	if (!linked)
+		Msg.PrintAndAbort("The MSYS2 build did not produce its executable.");
 	Msg.PrintTask("Building binary: " + Name +" ");
 	Msg.PrintTaskSuccess(" done");
 	return 0;

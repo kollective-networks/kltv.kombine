@@ -344,7 +344,10 @@ namespace Kltv.Kombine.Types {
 		}
 
 		public override int GetHashCode() {
-			return base.GetHashCode();
+			HashCode hash = new HashCode();
+			foreach (KValue item in m_list)
+				hash.Add(item);
+			return hash.ToHashCode();
 		}
 
 	}

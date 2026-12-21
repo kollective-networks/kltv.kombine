@@ -63,6 +63,13 @@ namespace Kltv.Kombine.Api {
 						files.Add(new ArchiveFile(file.FullName, entry, file.Length));
 						totalBytes += file.Length;
 					}
+					foreach (DirectoryInfo dir in folder.EnumerateDirectories("*", SearchOption.AllDirectories).Prepend(folder)) {
+						if ((dir == folder && !includeFolder) || dir.EnumerateFileSystemInfos().Any())
+							continue;
+						string entry = Path.GetRelativePath(root, dir.FullName).Replace('\\', '/');
+						if (entry != ".")
+							files.Add(new ArchiveFile(dir.FullName, entry + "/", 0));
+					}
 				} catch (Exception ex) {
 					error = ApiError.From(ex, folderPath);
 					return null;

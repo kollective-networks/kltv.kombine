@@ -351,6 +351,18 @@ namespace Kltv.Kombine.Api {
 		/// </summary>
 		private static readonly Stack<string> folderStack = new();
 
+		internal static (string folder, string[] stack) SaveFolders() {
+			return (CurrentWorkingFolder, folderStack.ToArray());
+		}
+
+		internal static void RestoreFolders((string folder, string[] stack) saved) {
+			folderStack.Clear();
+			for (int i = saved.stack.Length - 1; i >= 0; i--)
+				folderStack.Push(saved.stack[i]);
+			if (CurrentWorkingFolder != saved.folder && !SetCurrentFolder(saved.folder, false))
+				Msg.PrintWarningMod("Cannot restore working directory: " + LastError, ".folders");
+		}
+
 		/// <summary>
 		/// Push the current working folder into the stack
 		/// </summary>
@@ -528,6 +540,11 @@ namespace Kltv.Kombine.Api {
 			int total = 0;
 			int done = 0;
 			try {
+				string relative = Path.GetRelativePath(Source, Target);
+				if (relative == "." || (Options.HasFlag(CopyOptions.IncludeSubFolders)
+					&& !Path.IsPathRooted(relative) && relative != ".."
+					&& !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+					return Fail(ErrorCode.InvalidArgument, "Cannot copy a folder recursively into itself", Target);
 				// The line is opened before counting, so a big tree shows activity while it is scanned
 				if (reporter != null) {
 					reporter.Start("Copying " + CopyDisplayName(Source));

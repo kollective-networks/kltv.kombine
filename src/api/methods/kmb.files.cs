@@ -221,6 +221,129 @@ namespace Kltv.Kombine.Api {
 			}
 		}
 
+		/// <summary>
+		/// The algorithms of Hash and Verify. Sha1 and Md5 only match old published checksums: they are
+		/// no security check, a file can be made to match them.
+		/// </summary>
+		public enum HashAlgorithm {
+			/// <summary>SHA-256, the default.</summary>
+			Sha256,
+			/// <summary>SHA-512.</summary>
+			Sha512,
+			/// <summary>SHA-1: old checksums only, no security check.</summary>
+			Sha1,
+			/// <summary>MD5: old checksums only, no security check.</summary>
+			Md5
+		}
+
+		/// <summary>
+		/// The hash of a file, read in blocks, as lower case hex.
+		/// </summary>
+		/// <param name="Filename">File to hash.</param>
+		/// <param name="Algorithm">Algorithm, SHA-256 by default.</param>
+		/// <returns>The hash, or empty on failure (see LastError: NotFound, IoError, AccessDenied).</returns>
+		static public string Hash(KValue Filename, HashAlgorithm Algorithm = HashAlgorithm.Sha256) {
+			LastError = ApiError.None;
+			string file = Filename.ToString();
+			if (string.IsNullOrEmpty(file)) {
+				Fail(ErrorCode.InvalidArgument, "The filename to hash is empty", file);
+				return string.Empty;
+			}
+			if (!FSAPI.FileExists(file)) {
+				Fail(ErrorCode.NotFound, "The file to hash does not exist", file);
+				return string.Empty;
+			}
+			try {
+				using FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+				byte[] digest = Algorithm switch {
+					HashAlgorithm.Sha512 => System.Security.Cryptography.SHA512.HashData(stream),
+					HashAlgorithm.Sha1 => System.Security.Cryptography.SHA1.HashData(stream),
+					HashAlgorithm.Md5 => System.Security.Cryptography.MD5.HashData(stream),
+					_ => System.Security.Cryptography.SHA256.HashData(stream)
+				};
+				return Convert.ToHexString(digest).ToLowerInvariant();
+			} catch (Exception ex) {
+				Fail(ex, file);
+				return string.Empty;
+			}
+		}
+
+		/// <summary>
+		/// Checks a file against the hash expected of it, a pinned download for instance. The expected
+		/// value is hex, in any case, with blanks around it ignored; it may carry the name of the
+		/// algorithm as a prefix ("sha256:...") or be a line of a checksum file ("hash  name": the first
+		/// word is taken). An empty value, or one that is not hex of the length of the algorithm, is an
+		/// invalid argument: a missing pin is refused, and a mistyped one is not taken for a file that
+		/// changed. The file is kept on a mismatch unless DeleteIfDifferent is given.
+		/// </summary>
+		/// <param name="Filename">File to check.</param>
+		/// <param name="Expected">The hash expected.</param>
+		/// <param name="Algorithm">Algorithm, SHA-256 by default.</param>
+		/// <param name="DeleteIfDifferent">Delete the file when its hash is not the expected one, so no file that failed is left behind.</param>
+		/// <param name="ExitIfError">Abort the script with the reason when the check does not pass.</param>
+		/// <returns>True when the hash is the expected one. False otherwise (see LastError: Different with both hashes, InvalidArgument, NotFound).</returns>
+		static public bool Verify(KValue Filename, string Expected, HashAlgorithm Algorithm = HashAlgorithm.Sha256, bool DeleteIfDifferent = false, bool ExitIfError = false) {
+			LastError = ApiError.None;
+			string file = Filename.ToString();
+			string expected = ExpectedHash(Expected, Algorithm);
+			if (expected.Length == 0) {
+				Fail(ErrorCode.InvalidArgument, "The expected " + HashName(Algorithm) + " is empty or not " + HashLength(Algorithm) + " hex digits: \"" + (Expected ?? string.Empty).Trim() + "\"", file);
+			} else {
+				string actual = Hash(file, Algorithm);
+				if (actual.Length > 0) {
+					if (actual == expected)
+						return true;
+					Fail(ErrorCode.Different, "The " + HashName(Algorithm) + " differs: expected " + expected + ", got " + actual, file);
+					if (DeleteIfDifferent) {
+						ApiError mismatch = LastError;
+						bool deleted = Delete(file);
+						LastError = deleted ? mismatch : new ApiError(ErrorCode.Different, mismatch.Message + "; the file could not be deleted: " + LastError.Message, file);
+					}
+				}
+			}
+			if (ExitIfError)
+				Msg.PrintAndAbortMod(LastError.ToString(), ".files");
+			return false;
+		}
+
+		/// <summary>
+		/// The expected hash reduced to lower case hex, or empty when it is not a hash of the algorithm.
+		/// </summary>
+		private static string ExpectedHash(string? value, HashAlgorithm algorithm) {
+			string text = (value ?? string.Empty).Trim();
+			// A line of a checksum file: the hash is the first word
+			int blank = text.IndexOfAny(new[] { ' ', '\t' });
+			if (blank > 0)
+				text = text.Substring(0, blank);
+			// The name of the algorithm as a prefix
+			string prefix = algorithm.ToString() + ":";
+			if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+				text = text.Substring(prefix.Length);
+			text = text.ToLowerInvariant();
+			if (text.Length != HashLength(algorithm) || !text.All(Uri.IsHexDigit))
+				return string.Empty;
+			return text;
+		}
+
+		/// <summary>The length in hex digits of a hash of the algorithm.</summary>
+		private static int HashLength(HashAlgorithm algorithm) {
+			return algorithm switch {
+				HashAlgorithm.Sha512 => 128,
+				HashAlgorithm.Sha1 => 40,
+				HashAlgorithm.Md5 => 32,
+				_ => 64
+			};
+		}
+
+		/// <summary>The name of the algorithm in the messages.</summary>
+		private static string HashName(HashAlgorithm algorithm) {
+			return algorithm switch {
+				HashAlgorithm.Sha512 => "SHA-512",
+				HashAlgorithm.Sha1 => "SHA-1",
+				HashAlgorithm.Md5 => "MD5",
+				_ => "SHA-256"
+			};
+		}
 
 		/// <summary>
 		/// File Comparing Options

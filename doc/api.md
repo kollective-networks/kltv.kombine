@@ -540,7 +540,28 @@ strings work as well. Failures are reported in the return value and in `LastErro
 | `bool Copy(KValue source, KValue destination, bool newerOnly = true)` | Copies a file, overwriting the destination if it exists. With `newerOnly` (default) the copy is skipped — and `true` returned — when the destination is newer than the source. |
 | `bool Compare(KValue first, KValue second, CompareOptions Options = CompareSize)` | Compares two files. Size is always compared; add `CompareTime` and/or `CompareContents` for stricter checks. Returns true if the files are equal. On false, `LastError` is `Different` with what differed in the message, or `NotFound` naming the missing file. |
 
+| `string Hash(KValue Filename, HashAlgorithm Algorithm = Sha256)` | The hash of a file as lower case hex, read in blocks. Empty on failure, with `LastError` (`NotFound`, `IoError`, `AccessDenied`). |
+| `bool Verify(KValue Filename, string Expected, HashAlgorithm Algorithm = Sha256, bool DeleteIfDifferent = false, bool ExitIfError = false)` | Checks a file against the hash expected of it. False with `LastError` `Different` (both hashes in the message) on a mismatch, `InvalidArgument` when the expected value is empty or not a hash of the algorithm, `NotFound` when the file is missing. `DeleteIfDifferent` deletes the file on a mismatch; `ExitIfError` aborts the script with the reason. |
+
 **`Files.CompareOptions`:** `CompareSize` (default), `CompareTime`, `CompareContents`.
+
+**`Files.HashAlgorithm`:** `Sha256` (default), `Sha512`, `Sha1`, `Md5`. SHA-1 and MD5 only match old
+published checksums: they are no security check.
+
+The expected value of `Verify` is hex in any case, blanks around it ignored. It may carry the name
+of the algorithm as a prefix (`sha256:...`) or be a line of a checksum file (`hash  name`, the first
+word is taken). An empty value refuses the file, so a dependency without its pin is never taken, and
+a value that is not hex of the right length is an invalid argument, so a mistyped pin is not taken for
+a file that changed. A pinned download, checked when it arrives and before a cached copy is used:
+
+```csharp
+string sha = "c1c48c0737854853c78d81b167eecb2c57e6238cddcf573da7aaee54ae9831c2";
+if (!Files.Exists(archive) || !Files.Verify(archive, sha)) {
+	if (!Http.DownloadFile(url, archive))
+		Msg.PrintAndAbort("Download failed: " + Http.LastError);
+	Files.Verify(archive, sha, DeleteIfDifferent: true, ExitIfError: true);
+}
+```
 
 ---
 

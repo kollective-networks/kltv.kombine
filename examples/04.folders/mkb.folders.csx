@@ -55,6 +55,7 @@ int test(string[] args){
 	TestSafeExtract();
 	TestTarLinks();
 	TestDelete();
+	TestHashes();
 
 	Folders.Delete(Sandbox, true);
 
@@ -74,7 +75,7 @@ int test(string[] args){
 /// Built in properties with the well known folders of a script run.
 /// </summary>
 void TestWellKnownFolders(){
-	Banner("[1/11] Well known folders");
+	Banner("[1/12] Well known folders");
 	Verify("CurrentWorkingFolder", Tail(CurrentWorkingFolder, 2), Unix(CurrentWorkingFolder).EndsWith("/examples/04.folders"), "a path ending in /examples/04.folders");
 	Verify("CurrentScriptFolder", Tail(CurrentScriptFolder, 2), Unix(CurrentScriptFolder) == Unix(CurrentWorkingFolder), "the working folder (scripts run in their own folder)");
 	string tool = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
@@ -87,7 +88,7 @@ void TestWellKnownFolders(){
 /// Forward search: the script folder and its subfolders, with or without a relative path.
 /// </summary>
 void TestSearch(){
-	Banner("[2/11] Forward file search");
+	Banner("[2/12] Forward file search");
 	string found = Folders.SearchForwardPath("src/file1.txt");
 	Verify("SearchForwardPath", Tail(found, 3), Unix(found).EndsWith("/folder1/src/file1.txt"), "a path ending in /folder1/src/file1.txt");
 	found = Folders.SearchForwardPath("file1.txt");
@@ -101,7 +102,7 @@ void TestSearch(){
 /// </summary>
 /// <param name="args">Action arguments, forwarded to the children.</param>
 void TestChildScripts(string[] args){
-	Banner("[3/11] Child scripts and backward search");
+	Banner("[3/12] Child scripts and backward search");
 	int code = Kombine("child/child.csx", "test", args, false);
 	Check("child.csx returned", code.ToString(), "0");
 	// The forward search on dispatch is disabled by default (-kforward): locate the script explicitly
@@ -116,7 +117,7 @@ void TestChildScripts(string[] args){
 /// File operations on the sandbox.
 /// </summary>
 void TestFiles(){
-	Banner("[4/11] File operations");
+	Banner("[4/12] File operations");
 	string folder = Sandbox + "/files";
 	Folders.Create(folder);
 	string file = folder + "/file.txt";
@@ -158,7 +159,7 @@ void TestFiles(){
 /// File operations on a missing file: the failure is reported in the return value.
 /// </summary>
 void TestMissingFiles(){
-	Banner("[5/11] File operations on a missing file (expected to fail)");
+	Banner("[5/12] File operations on a missing file (expected to fail)");
 	// Every failure is reported through the return value and Files.LastError, nothing is printed
 	string missing = Sandbox + "/files/missing.txt";
 	string target = Sandbox + "/files/target.txt";
@@ -190,7 +191,7 @@ void TestMissingFiles(){
 /// Folder operations on the sandbox, including the failing ones.
 /// </summary>
 void TestFolders(){
-	Banner("[6/11] Folder operations");
+	Banner("[6/12] Folder operations");
 	string root = Sandbox + "/folders";
 	string created = root + "/created/nested";
 	Check("Create nested", Show(Folders.Create(created)), "true");
@@ -234,7 +235,7 @@ void TestFolders(){
 /// Zip compression: folders, several folders, single files, and the failing cases.
 /// </summary>
 void TestZip(){
-	Banner("[7/11] Zip compression");
+	Banner("[7/12] Zip compression");
 	string root = Sandbox + "/zip";
 	Folders.Create(root);
 	// The archive operations show a progress line (Compress.Progress, a bar by default): shown for the
@@ -274,7 +275,7 @@ void TestZip(){
 /// Tar compression with every supported type, xz extraction, and the failing cases.
 /// </summary>
 void TestTar(){
-	Banner("[8/11] Tar compression");
+	Banner("[8/12] Tar compression");
 	string root = Sandbox + "/tar";
 	Folders.Create(root);
 	// The progress line is silenced for the round trips and shown as dots for the several folders case below
@@ -330,7 +331,7 @@ void TestTar(){
 /// Safe extraction: entries trying to escape the destination folder (zip-slip) must be refused.
 /// </summary>
 void TestSafeExtract(){
-	Banner("[9/11] Safe extraction (path traversal entries are refused)");
+	Banner("[9/12] Safe extraction (path traversal entries are refused)");
 	string root = Sandbox + "/safe";
 	Folders.Create(root + "/out");
 	// A hand made tar with a benign entry and two entries trying to escape the destination folder
@@ -356,7 +357,7 @@ void TestSafeExtract(){
 /// leaves the destination folder is refused, and outside Windows the executable bit is restored.
 /// </summary>
 void TestTarLinks(){
-	Banner("[10/11] Tar links and permissions");
+	Banner("[10/12] Tar links and permissions");
 	string root = Sandbox + "/links";
 	Folders.Create(root);
 	// A hand made tar: a tool with the executable bit, a symbolic link to it, a hard link to it, a link
@@ -463,7 +464,7 @@ void TarPutOctal(byte[] header, int offset, int length, long value){
 /// followed), files in use for a moment (retried) or for good (reported by name, the rest deleted).
 /// </summary>
 void TestDelete(){
-	Banner("[11/11] Deleting what resists");
+	Banner("[11/12] Deleting what resists");
 	string root = Sandbox + "/delete";
 	// Read-only files and folders, the folder given included
 	string ro = root + "/readonly";
@@ -519,6 +520,47 @@ void TestDelete(){
 		Check("the rest deleted", Show(!Files.Exists(busy + "/free.txt")), "true");
 	}
 	Check("clean up", Show(Folders.Delete(root, true)) + ", gone " + Show(!Folders.Exists(root)), "true, gone true");
+	EndBanner();
+}
+
+/// <summary>
+/// The hash of a file and its check against the hash expected of it, as a pinned download is checked.
+/// The expected values of the fixture were taken with another tool (certutil -hashfile); the fixture
+/// has no line end, so they hold on every platform.
+/// </summary>
+void TestHashes(){
+	Banner("[12/12] File hashes");
+	string sha256 = "c1c48c0737854853c78d81b167eecb2c57e6238cddcf573da7aaee54ae9831c2";
+	string sha512 = "cc36b229b789dda2bed64e975e419b9d50c01266c2b3cc9af86d5604a2c377c500ff258433e4fc4ee378163d2b9435d6b6e821ad889da544221ea40693d2c310";
+	Check("Hash SHA-256", Files.Hash(Fixture), sha256);
+	Check("Hash SHA-512", Show(Files.Hash(Fixture, Files.HashAlgorithm.Sha512) == sha512), "true");
+	Check("Hash SHA-1", Files.Hash(Fixture, Files.HashAlgorithm.Sha1), "78f4cd59117d5dd2c8c3325d0957225609161af4");
+	Check("Hash MD5", Files.Hash(Fixture, Files.HashAlgorithm.Md5), "4ce5523fed08ea6abe6dbece365fbc33");
+	Check("Hash missing", Quote(Files.Hash(Sandbox + "/absent.bin")) + ", " + Files.LastError.Code, "\"\", NotFound");
+	// Verify, and the forms an expected value comes in
+	Check("Verify", Show(Files.Verify(Fixture, sha256)), "true");
+	Check("Verify upper case, blanks", Show(Files.Verify(Fixture, "  " + sha256.ToUpperInvariant() + "\n")), "true");
+	Check("Verify with prefix", Show(Files.Verify(Fixture, "sha256:" + sha256)), "true");
+	Check("Verify checksum file line", Show(Files.Verify(Fixture, sha256 + "  file1.txt")), "true");
+	Check("Verify SHA-512", Show(Files.Verify(Fixture, sha512, Files.HashAlgorithm.Sha512)), "true");
+	// What fails: a mismatch keeps the file unless asked, a missing pin or a typo is no mismatch
+	string copy = Sandbox + "/hashes/download.bin";
+	Folders.Create(Sandbox + "/hashes");
+	Files.Copy(Fixture, copy, false);
+	string other = new string('0', 64);
+	Check("mismatch", Show(Files.Verify(copy, other)) + ", " + Files.LastError.Code, "false, Different");
+	Check("mismatch message", Show(Files.LastError.Message.Contains("expected " + other) && Files.LastError.Message.Contains("got " + sha256)), "true");
+	Check("mismatch keeps the file", Show(Files.Exists(copy)), "true");
+	Check("mismatch, delete", Show(Files.Verify(copy, other, DeleteIfDifferent: true)) + ", " + Files.LastError.Code + ", gone " + Show(!Files.Exists(copy)), "false, Different, gone true");
+	Files.Copy(Fixture, copy, false);
+	Check("no pin", Show(Files.Verify(copy, "", DeleteIfDifferent: true)) + ", " + Files.LastError.Code + ", kept " + Show(Files.Exists(copy)), "false, InvalidArgument, kept true");
+	Check("mistyped pin", Show(Files.Verify(copy, sha256.Substring(1))) + ", " + Files.LastError.Code, "false, InvalidArgument");
+	Check("not hex", Show(Files.Verify(copy, "z" + sha256.Substring(1))) + ", " + Files.LastError.Code, "false, InvalidArgument");
+	Check("wrong algorithm", Show(Files.Verify(copy, sha256, Files.HashAlgorithm.Sha512)) + ", " + Files.LastError.Code, "false, InvalidArgument");
+	Check("missing file", Show(Files.Verify(Sandbox + "/hashes/absent.bin", sha256)) + ", " + Files.LastError.Code, "false, NotFound");
+	// ExitIfError: the script stops there, with the reason
+	int code = Kombine("verify/verify.csx", "mismatch", new string[] { CurrentWorkingFolder + "/" + Fixture }, false);
+	Check("ExitIfError aborts", code + ", " + Show(Engine.LastError.Message.Contains("SHA-256 differs")), "1, true");
 	EndBanner();
 }
 

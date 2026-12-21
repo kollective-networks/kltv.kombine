@@ -47,7 +47,7 @@ int test(string[] args){
 	//
 	// Values and objects to be shared with the children
 	//
-	Banner("[1/6] Export a value and share an object");
+	Banner("[1/7] Export a value and share an object");
 	// Exported values go to the script environment, inherited by the children (and by executed tools)
 	KValue myvar = "my value";
 	myvar.Export("myvar");
@@ -72,7 +72,7 @@ int test(string[] args){
 	// First child: imports the value and the object, exports a value for its own child, runs it
 	// and registers a run wide value. Its output is indented below.
 	//
-	Banner("[2/6] Child script child01 (runs its own child subchild01)");
+	Banner("[2/7] Child script child01 (runs its own child subchild01)");
 	int code = Kombine("child01/child01.csx", "test", args, false);
 	Check("child01 returned", code.ToString(), "0");
 	EndBanner();
@@ -80,7 +80,7 @@ int test(string[] args){
 	//
 	// What the parent sees once the child finished: registry values are run wide, exports are not
 	//
-	Banner("[3/6] Parent state after child01");
+	Banner("[3/7] Parent state after child01");
 	KValue regvalue = Share.Registry("myreg", "mykey");
 	Verify("Registry myreg/mykey", Tail(regvalue, 3), Unix(regvalue).TrimEnd('/').EndsWith("/child01/includes"), "a path ending in /child01/includes");
 	Check("Import another", Quote(KValue.Import("another", "not visible")), "\"not visible\"");
@@ -91,7 +91,7 @@ int test(string[] args){
 	// Second child: a sibling of the first one. It receives the parent exports and the registry,
 	// but not the values exported by its sibling.
 	//
-	Banner("[4/6] Child script child02 (sibling of child01)");
+	Banner("[4/7] Child script child02 (sibling of child01)");
 	code = Kombine("child02/child02.csx", "test", args, false);
 	Check("child02 returned", code.ToString(), "0");
 	EndBanner();
@@ -100,7 +100,7 @@ int test(string[] args){
 	// Tools: direct execution and through the system shell. The tool itself is used in silent mode,
 	// so the checks do not depend on any other program being installed.
 	//
-	Banner("[5/6] Tool execution");
+	Banner("[5/7] Tool execution");
 	string mkb = CurrentToolFolder + (Host.IsWindows() ? "/mkb.exe" : "/mkb");
 	Check("Exec kversion", Exec(mkb, new string[] { "-ko:silent", "kversion" }).ToString(), "0");
 	Check("Exec missing script", Exec(mkb, new string[] { "-ko:silent", "-kfile:missing.csx", "any" }).ToString(), "1");
@@ -112,7 +112,7 @@ int test(string[] args){
 	// errors are printed under the abort line at normal level, not only the first line of the reason.
 	// With exitonerror false nothing is printed: the caller reads the reason in Engine.LastError.
 	//
-	Banner("[6/6] A child that does not compile");
+	Banner("[6/7] A child that does not compile");
 	string sandbox = CurrentWorkingFolder + "/.tmp.child";
 	System.IO.Directory.CreateDirectory(sandbox);
 	string broken = sandbox + "/broken.csx";
@@ -141,6 +141,75 @@ int test(string[] args){
 	code = Kombine(broken, "broken", null, false);
 	Msg.OnMessage = null;
 	Check("exitonerror false: code, printed, reason", code + ", " + printed.Count + ", " + Show(Engine.LastError.Message.Contains("CS0103")), "1, 0, true");
+	System.IO.Directory.Delete(sandbox, true);
+	EndBanner();
+
+	//
+	// Quiet runs: KombineCapture keeps what the child prints instead of showing it, and returns it
+	// with the exit code and the error. It never aborts the caller. The console is watched to verify
+	// that nothing reaches it while the children run.
+	//
+	Banner("[7/7] Quiet child runs (KombineCapture)");
+	System.IO.Directory.CreateDirectory(sandbox);
+	string quiet = sandbox + "/quiet.csx";
+	System.IO.File.WriteAllText(quiet, string.Join("\n", new string[] {
+		"int ok(string[] args){",
+		"	Msg.Print(\"child says ok\");",
+		"	Msg.PrintTask(\"work: \");",
+		"	Msg.PrintTaskSuccess(\"done\");",
+		"	Progress.Default.Start(\"progress\");",
+		"	Progress.Default.Report(0.5);",
+		"	Progress.Default.Finish(\"finished\");",
+		"	return 0;",
+		"}",
+		"int fails(string[] args){",
+		"	Msg.Print(\"child says failing\");",
+		"	return 3;",
+		"}",
+		"int abort(string[] args){",
+		"	Msg.PrintAndAbort(\"child gives up\");",
+		"	return 0;",
+		"}",
+		"int nest(string[] args){",
+		"	KombineRun inner = KombineCapture(\"quiet.csx\", \"ok\");",
+		"	Msg.Print(\"inner \" + (inner.Succeeded ? \"ok\" : \"failed\"));",
+		"	return 0;",
+		"}",
+		""
+	}));
+	System.IO.File.WriteAllText(broken, "int broken(string[] args){\n\treturn undefined_symbol;\n}\n");
+	System.IO.TextWriter console = Console.Out;
+	System.IO.StringWriter screen = new System.IO.StringWriter();
+	KombineRun okRun, failRun, abortRun, brokenRun, nestRun;
+	Console.SetOut(screen);
+	try {
+		okRun = KombineCapture(quiet, "ok");
+		failRun = KombineCapture(quiet, "fails");
+		abortRun = KombineCapture(quiet, "abort");
+		brokenRun = KombineCapture(broken, "broken");
+		nestRun = KombineCapture(quiet, "nest");
+	} finally {
+		Console.SetOut(console);
+	}
+	Check("nothing reached the console", Quote(screen.ToString()), "\"\"");
+	Check("ok: result", okRun.Succeeded + ", " + okRun.ExitCode + ", " + okRun.Error.Code, "True, 0, None");
+	Check("ok: output kept", Show(okRun.Output.Contains("child says ok") && okRun.Output.Contains("work: done")), "true");
+	Check("ok: progress kept, not drawn", Show(okRun.Output.Contains("progress: finished")), "true");
+	Check("returns 3: result", failRun.Succeeded + ", " + failRun.ExitCode + ", " + failRun.Error.Code + ", " + Show(failRun.Output.Contains("child says failing")), "False, 3, None, true");
+	Check("aborts: result", abortRun.Succeeded + ", " + Show(abortRun.Error.Message.StartsWith("Script aborted execution")) + ", " + Show(abortRun.Output.Contains("child gives up")), "False, true, true");
+	Check("does not compile: result", brokenRun.Succeeded + ", " + Show(brokenRun.Error.Message.Contains("CS0103")), "False, true");
+	Check("nested: each run keeps its own", Show(nestRun.Output.Contains("inner ok")) + ", " + Show(!nestRun.Output.Contains("child says ok")), "true, true");
+	screen = new System.IO.StringWriter();
+	Console.SetOut(screen);
+	try {
+		brokenRun.Print();
+		okRun.Print();
+	} finally {
+		Console.SetOut(console);
+	}
+	string shown = screen.ToString();
+	Check("Print: the failure report", Show(shown.Contains("Script execution returned error") && shown.Contains("CS0103")), "true");
+	Check("Print: the output", Show(shown.Contains("child says ok") && shown.Contains("progress: finished")), "true");
 	System.IO.Directory.Delete(sandbox, true);
 	EndBanner();
 

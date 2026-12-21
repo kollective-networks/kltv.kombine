@@ -180,6 +180,7 @@ them without any class prefix.
 | `KList Glob(string folder, string pattern)` | Resolves a glob pattern using the given folder as base path. |
 | `KValue RealPath(KValue path)` | Returns the absolute path for the given path, converted to the underlying OS conventions. Empty on error. |
 | `int Kombine(string script, string action, string[]? args = null, bool exitonerror = true, bool changedir = true, bool search = true)` | Executes a child Kombine script **in the same process** and returns its exit code. If `search` is true the script is looked up through the resolution paths; if `changedir` is true the working directory is switched to the script folder while it runs; if `exitonerror` is true a non-zero result aborts the calling script, printing the child's whole reason (the compiler errors, the references not resolved) under the abort line. When the child cannot run at all (not found, unresolved references, compile error, missing action) it returns 1 without printing anything and `Engine.LastError` holds the reason (see [Engine settings](#engine-settings-engine)); a child that aborted with `Msg.PrintAndAbort` returns 1 with "Script aborted execution: " and its message there. |
+| `KombineRun KombineCapture(string script, string action, string[]? args = null, bool changedir = true, bool search = true)` | Executes a child script as `Kombine()` does, with its output kept instead of shown, and never aborts the caller: the result holds the exit code, the error and what the child printed. See [Quiet child runs](#quiet-child-runs). |
 | `int Exec(string command, string[]? args = null, bool showoutput = false)` | Executes a command line tool and returns its exit code. Arguments containing spaces are quoted automatically. `showoutput` echoes the tool output to the console. |
 | `int Exec(string command, string? args = null, bool showoutput = false)` | Same as above taking the arguments as a single string. |
 | `int Shell(string command, string[]? args = null)` | Executes a command through the system shell and returns its exit code. |
@@ -339,6 +340,42 @@ if (Kombine("tools/pack.csx", "pack", args, false) != 0 && Engine.LastError.IsEr
 
 The [`#load` resolution example](../examples/08.loadresolution/mkb.loadresolution.csx)
 runs its checks in both modes this way.
+
+### Quiet child runs
+
+`KombineCapture()` runs a child script as `Kombine()` does, but keeps what it prints instead of
+showing it: every message of the child, its tools and its own child scripts, from any thread. The
+progress reporters do not draw while it runs; their start and end lines are kept with the rest.
+It never aborts the calling script, whatever the failure. A build shows one line per child and
+the whole output only when the child failed:
+
+```csharp
+Msg.PrintTask("SQLite ... ");
+KombineRun run = KombineCapture("src/ext/sqlite.csx", "build", args);
+if (run.Succeeded)
+    Msg.PrintTaskSuccess("OK");
+else {
+    Msg.PrintTaskError("FAILED");
+    run.Print();        // the child's output, then the failure report with its whole reason
+}
+```
+
+| `KombineRun` member | Description |
+| --- | --- |
+| `string Script`, `string Action` | The script as resolved, and the action. |
+| `int ExitCode` | The exit code of the child. |
+| `bool Succeeded` | `ExitCode == 0`. The exit code decides: a child whose action returns non-zero fails with no `Error`. |
+| `ApiError Error` | The reason when the child could not run or aborted, as `Engine.LastError` holds it after `Kombine()`; `None` when it ran to the end. |
+| `string Output` | What the child printed, as plain text, indented relative to the call. |
+| `IReadOnlyList<Msg.CapturedMessage> Messages` | The messages one by one: `Level`, `Kind`, `Text` (with the module prefix), `Indent` (relative to the call). |
+| `TimeSpan Duration` | How long the child ran. |
+| `void Print()` | Shows the run as `Kombine()` would have: the messages with their colors at the current indentation, then, on failure, "Script execution returned error" with the exit code and the whole reason. |
+
+The messages still reach `Msg.OnMessage` while the child runs; `Print()` does not hand them to it
+again. Runs nest: a child that runs its own quiet child keeps that output in its own result. The
+output of a program that writes to the console itself (`Shell()`, a tool whose output is not
+captured) is not kept: it reaches the console as it always does. A child that must show live
+progress (a long rebuild) is run with `Kombine()`.
 
 ---
 

@@ -105,29 +105,66 @@ namespace Kltv.Kombine.Api {
 			// action, exception) is reported through Engine.LastError together with the return code
 			Engine.LastError = ApiError.None;
 			int retCode = KombineMain.RunScript(script, action, args, changedir);
-			if (exitonerror) {
-				if (retCode != 0) {
-					// The reason must be visible at any log level; a child that aborted already printed its
-					// own reason, so only the fact is repeated here (Engine.LastError keeps the full text)
-					string[] lines = Engine.LastError.IsError ? Engine.LastError.Message.Split('\n').Select(l => l.TrimEnd('\r')).ToArray() : Array.Empty<string>();
-					bool aborted = lines.Length > 0 && lines[0].StartsWith("Script aborted execution");
-					string reason = aborted ? " (aborted)" : lines.Length > 0 ? " (" + lines[0] + ")" : string.Empty;
-					string header = "Script execution returned error: " + script + " exitcode:" + retCode + reason;
-					// The rest of the reason (the compiler errors, the references not resolved, the versions
-					// required) was printed by the child at verbose level only: it goes under the header
-					if (!aborted && lines.Length > 1) {
-						Msg.PrintErrorMod(header, ".statics.kombine");
-						Msg.BeginIndent();
-						for (int i = 1; i < lines.Length; i++)
-							Msg.PrintError(lines[i]);
-						Msg.EndIndent();
-						throw new ScriptAbortException(header);
-					}
-					Msg.PrintAndAbortMod(header, ".statics.kombine");
-					return retCode;
-				}
-			}
+			if (exitonerror && retCode != 0)
+				throw new ScriptAbortException(ReportChildFailure(script, retCode, Engine.LastError));
 			return retCode;
+		}
+
+		/// <summary>
+		/// Executes a child Kombine script in the current process, as Kombine() does, with its output
+		/// captured instead of shown: every message the child prints (its tools and its own child scripts
+		/// included) is kept in the result, and the progress reporters do not draw while it runs. It never
+		/// aborts the calling script: a failure is in the result, whatever its cause. The output of a tool
+		/// that writes to the console itself (Shell, a tool whose output is not captured) is not captured.
+		/// </summary>
+		/// <param name="script">script to be executed.</param>
+		/// <param name="action">action to be executed.</param>
+		/// <param name="args">parameters to the action.</param>
+		/// <param name="changedir">if true, changes the current working directory to the script folder.</param>
+		/// <param name="search">if true, search for the script in different routes.</param>
+		/// <returns>The run: its exit code, its error, what it printed. Print() shows it all as Kombine() would have.</returns>
+		public static KombineRun KombineCapture(string script, string action, string[]? args = null, bool changedir = true, bool search = true) {
+			if (search == true) {
+				string? found = Folders.ResolveFilename(script);
+				if (found != null)
+					script = found;
+			}
+			Engine.LastError = ApiError.None;
+			System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+			Msg.Capture capture = Msg.BeginCapture();
+			int retCode;
+			try {
+				retCode = KombineMain.RunScript(script, action, args, changedir);
+			} catch (Exception ex) {
+				// The script's own failures are trapped by RunScript; anything else is reported the same way
+				Engine.LastError = new ApiError(ErrorCode.Failed, ex.Message, script);
+				retCode = Constants.ExitCodeFailure;
+			} finally {
+				Msg.EndCapture(capture);
+			}
+			return new KombineRun(script, action, retCode, Engine.LastError, capture.Messages, watch.Elapsed);
+		}
+
+		/// <summary>
+		/// Prints the failure of a child script as the caller sees it: "Script execution returned error"
+		/// with the exit code and the first line of the reason, then the rest of the reason (the compiler
+		/// errors, the references not resolved, the versions required), which the child printed at verbose
+		/// level only. A child that aborted printed its own reason already: only the fact is repeated.
+		/// </summary>
+		/// <returns>The first line printed.</returns>
+		internal static string ReportChildFailure(string script, int retCode, ApiError error) {
+			string[] lines = error.IsError ? error.Message.Split('\n').Select(l => l.TrimEnd('\r')).ToArray() : Array.Empty<string>();
+			bool aborted = lines.Length > 0 && lines[0].StartsWith("Script aborted execution");
+			string reason = aborted ? " (aborted)" : lines.Length > 0 ? " (" + lines[0] + ")" : string.Empty;
+			string header = "Script execution returned error: " + script + " exitcode:" + retCode + reason;
+			Msg.PrintErrorMod(header, ".statics.kombine");
+			if (!aborted && lines.Length > 1) {
+				Msg.BeginIndent();
+				for (int i = 1; i < lines.Length; i++)
+					Msg.PrintError(lines[i]);
+				Msg.EndIndent();
+			}
+			return header;
 		}
 
 		/// <summary>

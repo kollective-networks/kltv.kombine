@@ -127,8 +127,9 @@ namespace Kltv.Kombine.Api {
 				status = null;
 				rendered = string.Empty;
 				frame = 0;
-				// Nothing is rendered when the messages are not shown, or when nobody can see it
-				visible = (Msg.LogLevel >= Msg.LogLevels.Normal) && (RedirectSafe || !Console.IsOutputRedirected);
+				// Nothing is rendered when the messages are not shown, when nobody can see it, or while the
+				// output is captured (KombineCapture): the start and end messages go through Msg and are captured
+				visible = (Msg.LogLevel >= Msg.LogLevels.Normal) && (RedirectSafe || !Console.IsOutputRedirected) && !Msg.Capturing;
 				OnStart();
 				Msg.PrintTask(message + ": ");
 				if (!visible)

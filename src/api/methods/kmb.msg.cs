@@ -232,7 +232,7 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level"></param>
 		static internal void PrintMod(string Message, string Mod = "", LogLevels Level = LogLevels.Normal) {
 			Forward(Level, MessageKind.Normal, Mod, Message);
-			InternalPrint(Message+Environment.NewLine, Mod, Level);
+			InternalPrint(Message+Environment.NewLine, Mod, Level, ConsoleColor.Gray, false, MessageKind.Normal);
 		}
 
 
@@ -253,7 +253,7 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level"></param>
 		static internal void PrintWarningMod(string Message, string Mod = "", LogLevels Level = LogLevels.Normal) {
 			Forward(Level, MessageKind.Warning, Mod, Message);
-			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Yellow);
+			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Yellow, false, MessageKind.Warning);
 		}
 
 		/// <summary>
@@ -273,7 +273,7 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level"></param>
 		static internal void PrintErrorMod(string Message, string Mod = "", LogLevels Level = LogLevels.Normal) {
 			Forward(Level, MessageKind.Error, Mod, Message);
-			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Red);
+			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Red, false, MessageKind.Error);
 		}
 
 		/// <summary>
@@ -293,7 +293,7 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level">Loglevel, by default, normal.</param>
 		static internal void PrintAndAbortMod(string Message = "", string Mod = "", LogLevels Level = LogLevels.Normal) {
 			Forward(Level, MessageKind.Error, Mod, Message);
-			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Red);
+			InternalPrint(Message + Environment.NewLine, Mod, Level, ConsoleColor.Red, false, MessageKind.Error);
 			// TODO: Close log here for log outputed to file
 
 			// We use an exception to abort the script execution
@@ -311,7 +311,7 @@ namespace Kltv.Kombine.Api
 		/// <remarks>It skips colors and indentation</remarks>
 		static public void RawPrint(string Message, LogLevels Level = LogLevels.Normal){
 			Forward(Level, MessageKind.Raw, "", Message);
-			InternalPrint(Message, "", Level, ConsoleColor.Gray, true);
+			InternalPrint(Message, "", Level, ConsoleColor.Gray, true, MessageKind.Raw);
 		}
 
 		/// <summary>
@@ -321,7 +321,7 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level"></param>
 		static public void PrintTask(string Message, LogLevels Level = LogLevels.Normal) {
 			Forward(Level, MessageKind.Task, "", Message);
-			InternalPrint(Message, "", Level);
+			InternalPrint(Message, "", Level, ConsoleColor.Gray, false, MessageKind.Task);
 		}
 
 		/// <summary>
@@ -333,7 +333,7 @@ namespace Kltv.Kombine.Api
 			if (Message == "")
 				Message = "Done";
 			Forward(Level, MessageKind.TaskSuccess, "", Message);
-			InternalPrint(Message+Environment.NewLine, "", Level,ConsoleColor.Green,true);
+			InternalPrint(Message+Environment.NewLine, "", Level, ConsoleColor.Green, true, MessageKind.TaskSuccess);
 		}
 
 		/// <summary>
@@ -345,7 +345,7 @@ namespace Kltv.Kombine.Api
 			if (Message == "")
 				Message = "Done";
 			Forward(Level, MessageKind.TaskWarning, "", Message);
-			InternalPrint(Message + Environment.NewLine, "", Level, ConsoleColor.Yellow,true);
+			InternalPrint(Message + Environment.NewLine, "", Level, ConsoleColor.Yellow, true, MessageKind.TaskWarning);
 		}
 
 		/// <summary>
@@ -357,7 +357,7 @@ namespace Kltv.Kombine.Api
 			if (Message == "")
 				Message = "Failed";
 			Forward(Level, MessageKind.TaskError, "", Message);
-			InternalPrint(Message + Environment.NewLine, "", Level, ConsoleColor.Red,true);
+			InternalPrint(Message + Environment.NewLine, "", Level, ConsoleColor.Red, true, MessageKind.TaskError);
 		}
 
 		#region Log Indentation
@@ -394,11 +394,14 @@ namespace Kltv.Kombine.Api
 		/// </summary>
 		/// <returns>An empty string or an string with spaces representing the indentation level</returns>
 		static private string GetIndent() {
-			string indent = "";
-			for (int Indent = 0; Indent < cm_CurrentIndent; Indent++) {
-				indent += "    ";
-			}
-			return indent;
+			return Spaces(cm_CurrentIndent);
+		}
+
+		/// <summary>
+		/// The spaces of an indentation depth.
+		/// </summary>
+		static private string Spaces(int depth) {
+			return depth > 0 ? new string(' ', depth * 4) : string.Empty;
 		}
 
 
@@ -413,7 +416,8 @@ namespace Kltv.Kombine.Api
 		/// <param name="Level"></param>
 		/// <param name="Color"></param>
 		/// <param name="SkipIndent">Specify if the indentation should be skipped.</param>
-		private static void InternalPrint(string Message, string Mod, LogLevels Level,ConsoleColor Color = ConsoleColor.Gray,bool SkipIndent = false) {
+		/// <param name="Kind">What the message is, kept with it when it is captured.</param>
+		private static void InternalPrint(string Message, string Mod, LogLevels Level, ConsoleColor Color = ConsoleColor.Gray, bool SkipIndent = false, MessageKind Kind = MessageKind.Normal) {
 
 			if (Mod != "") {
 				Message = string.Format(Constants.Log_Prefix,Mod)+ Message;
@@ -430,19 +434,139 @@ namespace Kltv.Kombine.Api
 				if (Level > LogLevel)
 					return;
 				cm_Used = true;
-				// Output to console with colors + indent
-				if (OutputDevice.HasFlag(OutputDevices.Console)) {
-					if (SkipIndent == false)
-						Message = GetIndent() + Message;
-					Console.ForegroundColor = Color;
-					Console.Write(Message);
-					Console.ResetColor();
-				}
-				// Output to file without colors + indent
-				if (OutputDevice.HasFlag(OutputDevices.File)) {
+				Emit(Message, Level, Kind, Color, SkipIndent, cm_CurrentIndent);
+			}
+		}
 
+		/// <summary>
+		/// Writes a message that passed the log level: into the innermost capture when one is active,
+		/// to the console otherwise, with its color and the indentation of the depth given.
+		/// </summary>
+		private static void Emit(string Message, LogLevels Level, MessageKind Kind, ConsoleColor Color, bool SkipIndent, int Depth) {
+			lock (captureLock) {
+				if (captures.Count > 0) {
+					Capture capture = captures[captures.Count - 1];
+					capture.Messages.Add(new CapturedMessage(Level, Kind, Message, Math.Max(0, Depth - capture.BaseIndent), Color, SkipIndent));
+					return;
+				}
+			}
+			// Output to console with colors + indent
+			if (OutputDevice.HasFlag(OutputDevices.Console)) {
+				if (SkipIndent == false)
+					Message = Spaces(Depth) + Message;
+				Console.ForegroundColor = Color;
+				Console.Write(Message);
+				Console.ResetColor();
+			}
+			// Output to file without colors + indent
+			if (OutputDevice.HasFlag(OutputDevices.File)) {
+
+			}
+		}
+
+		#region Capture
+
+		/// <summary>
+		/// One message printed while a capture was active, as it would have reached the console.
+		/// </summary>
+		public sealed class CapturedMessage {
+			/// <summary>The level it was printed at.</summary>
+			public LogLevels Level { get; }
+			/// <summary>What the message is.</summary>
+			public MessageKind Kind { get; }
+			/// <summary>The text with the module prefix, without the indentation and the trailing newline.</summary>
+			public string Text { get; }
+			/// <summary>Its indentation depth, relative to the depth where the capture started.</summary>
+			public int Indent { get; }
+			/// <summary>The text exactly as printed: a task line has no newline, the others end with one.</summary>
+			internal string Raw { get; }
+			internal ConsoleColor Color { get; }
+			internal bool SkipIndent { get; }
+
+			internal CapturedMessage(LogLevels level, MessageKind kind, string raw, int indent, ConsoleColor color, bool skipIndent) {
+				Level = level;
+				Kind = kind;
+				Raw = raw;
+				Text = raw.TrimEnd('\r', '\n');
+				Indent = indent;
+				Color = color;
+				SkipIndent = skipIndent;
+			}
+		}
+
+		/// <summary>
+		/// An active capture: the messages it took and the depth it started at.
+		/// </summary>
+		internal sealed class Capture {
+			internal int BaseIndent { get; init; }
+			internal List<CapturedMessage> Messages { get; } = new List<CapturedMessage>();
+		}
+
+		/// <summary>The active captures, innermost last: one for the process, every thread prints into it.</summary>
+		private static readonly List<Capture> captures = new List<Capture>();
+
+		/// <summary>The lock of the captures and of the messages they take.</summary>
+		private static readonly object captureLock = new object();
+
+		/// <summary>
+		/// Starts a capture: from now on, until EndCapture, every message that passes the log level, from
+		/// any thread, goes into it instead of the console. The message handler still receives them.
+		/// Captures nest: the innermost takes the messages.
+		/// </summary>
+		internal static Capture BeginCapture() {
+			lock (captureLock) {
+				Capture capture = new Capture { BaseIndent = cm_CurrentIndent };
+				captures.Add(capture);
+				return capture;
+			}
+		}
+
+		/// <summary>
+		/// Ends a capture, wherever it is in the stack.
+		/// </summary>
+		internal static void EndCapture(Capture capture) {
+			lock (captureLock) {
+				captures.Remove(capture);
+			}
+		}
+
+		/// <summary>True while a capture is active: the progress reporters do not draw then.</summary>
+		internal static bool Capturing {
+			get {
+				lock (captureLock) {
+					return captures.Count > 0;
 				}
 			}
 		}
+
+		/// <summary>
+		/// Prints captured messages again, each with its color, at the current indentation plus its own.
+		/// They are not handed to the message handler again, which received them when they were printed;
+		/// inside another capture they go into it.
+		/// </summary>
+		internal static void Replay(IReadOnlyList<CapturedMessage> messages) {
+			int depth = cm_CurrentIndent;
+			foreach (CapturedMessage m in messages) {
+				if (LogType != LogTypes.Console || m.Level > LogLevel)
+					continue;
+				cm_Used = true;
+				Emit(m.Raw, m.Level, m.Kind, m.Color, m.SkipIndent, depth + m.Indent);
+			}
+		}
+
+		/// <summary>
+		/// Captured messages as plain text, indented relative to where the capture started.
+		/// </summary>
+		internal static string ToText(IReadOnlyList<CapturedMessage> messages) {
+			System.Text.StringBuilder text = new System.Text.StringBuilder();
+			foreach (CapturedMessage m in messages) {
+				if (!m.SkipIndent)
+					text.Append(Spaces(m.Indent));
+				text.Append(m.Raw);
+			}
+			return text.ToString();
+		}
+
+		#endregion
 	}
 }

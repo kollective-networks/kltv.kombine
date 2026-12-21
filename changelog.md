@@ -2,6 +2,7 @@
 
 ### Features
 
+- `KombineCapture()`: runs a child script with its output kept instead of shown, and returns a `KombineRun` with the exit code, the error and what the child printed (as text, and message by message); `Print()` shows it all as `Kombine()` would have, the whole failure reason included. It never aborts the caller. The progress reporters do not draw while it runs. It replaces the `Console.Out` redirections scripts wrote to keep a build quiet, which lost the reason of a child's failure and could leave the console redirected. `Kombine()` is unchanged. See doc/api.md, Quiet child runs
 - Clang extension: `ClangOptions.WholeLibraries`, static archives linked whole, so the objects nothing references (the ones that only register themselves) are kept. Each is found in `LibraryDirs` or by its path, and is an input of the link: an archive made again links again, where switches such as `-Wl,--whole-archive` in `SwitchesLD` were never inputs. The switch follows the target of the driver (`--whole-archive` for ELF and MinGW, `/WHOLEARCHIVE` for MSVC, `-force_load` for Apple). An empty list changes nothing in the command of a link. See doc/extensions/clang.md
 
 ### Bugfixes

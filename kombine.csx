@@ -276,7 +276,7 @@ private void RestoreVersionNumber(){
 /// <summary>
 /// Generates a time-based build number: the year prefix followed by the number of
 /// minutes elapsed since the start of the year, zero-padded to six digits
-/// (e.g. "24072788"). Monotonically increasing within the year.
+/// (e.g. "26072788"). Monotonically increasing within the year.
 /// </summary>
 /// <returns>The generated build number.</returns>
 private string GetVersionBuildNumber() {
@@ -286,7 +286,7 @@ private string GetVersionBuildNumber() {
 	long year = ((DateTimeOffset)currentYear).ToUnixTimeSeconds();
 	// Minutes since the start of the year, prefixed with the year identifier
 	long bn = now - year;
-	string buildNumber = "24" + (bn / 60).ToString("D6");
+	string buildNumber = "26" + (bn / 60).ToString("D6");
 	return buildNumber;
 }
 

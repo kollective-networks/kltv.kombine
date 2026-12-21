@@ -8,8 +8,10 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Kltv.Kombine.Api;
 
 namespace Kltv.Kombine {
@@ -332,6 +334,167 @@ namespace Kltv.Kombine {
 		/// </summary>
 		public Dictionary<string,string> Environment { get; set; } = new Dictionary<string, string>();
 
+		// ----------------------------------------------------------------------------------------------
+		// Standard input
+		// ----------------------------------------------------------------------------------------------
+
+		/// <summary>
+		/// Text written to the input of the process once it started. Null writes nothing. The text is never
+		/// logged nor kept in a result.
+		/// </summary>
+		public string? Input { get; set; } = null;
+
+		/// <summary>
+		/// If true, the input stays open after Input was written, for whoever drives it (WriteInput,
+		/// CloseInput). If false, the default, it is closed right after: a process that reads its input gets
+		/// the end of it and never waits on an input nobody writes. Either way it is closed at the exit.
+		/// </summary>
+		public bool KeepInputOpen { get; set; } = false;
+
+		/// <summary>
+		/// The input of the running process, taken when it starts, before the exit handler may dispose the handle.
+		/// </summary>
+		private StreamWriter? InputWriter = null;
+
+		/// <summary>
+		/// The pending writes, in order. They are queued so a caller (an output callback on a reader thread)
+		/// never blocks on a process that does not read: blocked, the reader would stop draining the output
+		/// and the process, writing, would wait for it.
+		/// </summary>
+		private Task InputQueue = Task.CompletedTask;
+
+		/// <summary>
+		/// Protects InputWriter, InputQueue and InputClosed.
+		/// </summary>
+		private readonly object InputLock = new object();
+
+		/// <summary>
+		/// True until the input is opened at the start, and again once it is closed.
+		/// </summary>
+		private bool InputClosed = true;
+
+		/// <summary>
+		/// True while the input can be written.
+		/// </summary>
+		public bool InputOpen { get { lock (InputLock) { return !InputClosed; } } }
+
+		/// <summary>
+		/// Queues a text to be written to the input, as it is (no newline added), in UTF-8 without BOM.
+		/// </summary>
+		/// <param name="text">The text.</param>
+		/// <returns>False if the input is not open (not started, closed, exited, or not redirected).</returns>
+		public bool WriteInput(string text) {
+			lock (InputLock) {
+				if (InputClosed || InputWriter == null)
+					return false;
+				StreamWriter w = InputWriter;
+				InputQueue = InputQueue.ContinueWith(_ => {
+					try {
+						w.Write(text);
+						w.Flush();
+					} catch (Exception ex) {
+						// The content is never logged, only the failure
+						Msg.PrintMod("Input not written to " + this.Name + ": " + ex.Message, ".exec", Msg.LogLevels.Debug);
+					}
+				}, TaskScheduler.Default);
+				return true;
+			}
+		}
+
+		/// <summary>
+		/// Closes the input once the writes queued before are done: the process reads the end of it.
+		/// Closing an input already closed does nothing.
+		/// </summary>
+		public void CloseInput() {
+			lock (InputLock) {
+				if (InputClosed)
+					return;
+				InputClosed = true;
+				StreamWriter? w = InputWriter;
+				InputWriter = null;
+				if (w == null)
+					return;
+				InputQueue = InputQueue.ContinueWith(_ => {
+					try {
+						w.Dispose();
+					} catch (Exception ex) {
+						Msg.PrintMod("Input not closed for " + this.Name + ": " + ex.Message, ".exec", Msg.LogLevels.Debug);
+					}
+				}, TaskScheduler.Default);
+			}
+		}
+
+		/// <summary>
+		/// Opens the input of a process just started, inside the launch lock. Without a redirected input
+		/// (a shell launch) there is nothing to open.
+		/// </summary>
+		private void OpenInput() {
+			if (ProcessHandle == null || ProcessInfo == null || !ProcessInfo.RedirectStandardInput)
+				return;
+			lock (InputLock) {
+				InputWriter = ProcessHandle.StandardInput;
+				InputWriter.AutoFlush = false;
+				InputClosed = false;
+			}
+		}
+
+		/// <summary>
+		/// Writes Input and closes the input unless KeepInputOpen, once the process started.
+		/// </summary>
+		private void FeedInput() {
+			if (Input != null)
+				WriteInput(Input);
+			if (!KeepInputOpen)
+				CloseInput();
+		}
+
+		// ----------------------------------------------------------------------------------------------
+		// Output callbacks
+		// ----------------------------------------------------------------------------------------------
+
+		/// <summary>
+		/// The first exception an output callback threw. The callbacks run on the reader threads: an exception
+		/// let through would end the reading, and a process writing more output than the pipe holds would then
+		/// wait forever. It is caught, the reading goes on, and an abort of the script kills the process; the
+		/// caller rethrows it once the process is gone (RethrowCallbackAbort).
+		/// </summary>
+		public Exception? CallbackException { get; private set; } = null;
+
+		/// <summary>
+		/// Handles the exception of a callback of the script about this process (its output, its start): the
+		/// input is closed, since whoever drove it failed, and an abort kills the process.
+		/// </summary>
+		public void CallbackFailed(Exception ex) {
+			lock (InputLock) {
+				CallbackException ??= ex;
+			}
+			CloseInput();
+			if (ex is ScriptAbortException) {
+				Msg.PrintMod("Script aborted from a callback, killing: " + this.Name, ".exec", Msg.LogLevels.Debug);
+				// The handle stays alive: the exit handler runs and signals the waiters as for any exit
+				try {
+					Process? handle;
+					lock (CurrentRunningProcessesLock) {
+						handle = ProcessExited ? null : ProcessHandle;
+					}
+					handle?.Kill(true);
+				} catch (Exception kex) {
+					Msg.PrintMod("Error killing after an abort: " + this.Name + " Message: " + kex.Message, ".exec", Msg.LogLevels.Debug);
+				}
+			} else {
+				Msg.PrintErrorMod("Script exception in a callback of " + this.Name + ": " + ex.Message, ".exec.script");
+			}
+		}
+
+		/// <summary>
+		/// Rethrows the abort an output callback raised, once the process is gone, so the script aborts as if
+		/// the callback had run on its own thread.
+		/// </summary>
+		public void RethrowCallbackAbort() {
+			if (CallbackException is ScriptAbortException)
+				ExceptionDispatchInfo.Capture(CallbackException).Throw();
+		}
+
 
 		/// <summary>
 		/// Returns if the process is running or not
@@ -352,6 +515,7 @@ namespace Kltv.Kombine {
 		/// </summary>
 		/// <returns></returns>
 		public bool Kill() {
+			CloseInput();
 			if (IsRunning()) {
 				try {
 					if ( (!UseShell) && (ProcessHandle != null) ){
@@ -461,6 +625,8 @@ namespace Kltv.Kombine {
 							// UTF8 so non ascii tool output (paths, localized messages) is not mangled
 							ProcessInfo.StandardOutputEncoding = Encoding.UTF8;
 							ProcessInfo.StandardErrorEncoding = Encoding.UTF8;
+							// The input in UTF-8 without BOM: a BOM would reach the program as the first characters it reads
+							ProcessInfo.StandardInputEncoding = new UTF8Encoding(false);
 						}
 					}
 					// Exit handler
@@ -514,6 +680,9 @@ namespace Kltv.Kombine {
 										ProcessHandle.BeginErrorReadLine();
 										ProcessHandle.BeginOutputReadLine();
 									}
+									// The input once the output is read, so nothing written to it can wait on an output
+									// nobody drains
+									OpenInput();
 								}
 							}
 						}
@@ -526,6 +695,8 @@ namespace Kltv.Kombine {
 						}
 						return false;
 					}
+					// Outside the launch lock: Input written, and the input closed unless someone drives it
+					FeedInput();
 					return true;
 				}
 			}
@@ -558,6 +729,8 @@ namespace Kltv.Kombine {
 				}
 				Msg.PrintMod("Process exited: " + this.Name, ".exec", Msg.LogLevels.Debug);
 				ProcessExited = true;
+				// Nothing reads the input any more
+				CloseInput();
 				// A watchdog still armed has nothing left to kill
 				Watchdog?.Dispose();
 				Watchdog = null;
@@ -629,7 +802,11 @@ namespace Kltv.Kombine {
 		private void StdoutOutputHandlerCustom(object sendingProcess, string? outLine) {
 			if (!String.IsNullOrEmpty(outLine)) {
 				OutputStd.Add(outLine);
-				OnStdoutLine?.Invoke(outLine);
+				try {
+					OnStdoutLine?.Invoke(outLine);
+				} catch (Exception ex) {
+					CallbackFailed(ex);
+				}
 			}
 		}
 
@@ -644,7 +821,11 @@ namespace Kltv.Kombine {
 		private void StderrOutputHandlerCustom(object sendingProcess, string? outLine) {
 			if (!String.IsNullOrEmpty(outLine)) {
 				OutputErr.Add(outLine);
-				OnStderrLine?.Invoke(outLine);
+				try {
+					OnStderrLine?.Invoke(outLine);
+				} catch (Exception ex) {
+					CallbackFailed(ex);
+				}
 			}
 		}
 

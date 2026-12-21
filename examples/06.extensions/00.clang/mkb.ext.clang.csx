@@ -243,6 +243,13 @@ Clang Silent(){
 	return clang;
 }
 
+/// <summary>
+/// A path with its drive letter in lower case; one without a drive letter as it is.
+/// </summary>
+string LowerDrive(string path){
+	return path.Length > 1 && path[1] == ':' ? char.ToLowerInvariant(path[0]) + path.Substring(1) : path;
+}
+
 KList Sources(params string[] names){
 	KList list = new KList();
 	foreach (string n in names)
@@ -377,7 +384,7 @@ void TestVerbs(){
 	Check("objects written", Show(((string[])obj).All(o => File.Exists(o))), "true");
 	Check("dependency files written", Show(File.Exists(Path.Combine(Obj, "a.d")) && File.Exists(Path.Combine(Obj, "b.d"))), "true");
 	Check("records written", Show(File.Exists(Path.Combine(Obj, "a" + ObjExt + ".kdep"))), "true");
-	Check("ProcessFile called per C and C++ unit", processFileCalls.ToString(), units.Count(u => !u.EndsWith(".rc")).ToString());
+	Check("ProcessFile called per unit, resources too", processFileCalls.ToString(), units.Count().ToString());
 	Check("ProcessFile arguments applied", c.Units.First(u => u.Source.EndsWith("flag.c")).Status.ToString(), "Compiled");
 	Check("LastOutput kept", Show(clang.LastOutput != null), "true");
 	Check("compile database written", c.CompileDatabase.Length > 0 && File.Exists(db) ? "yes" : "no", "yes");
@@ -542,6 +549,9 @@ void TestNothingLeftBehind(){
 	Case("dependency file deleted", () => File.Delete(Path.Combine(Obj, "c.d")), "c.c", "");
 	Case("define changed", () => clang.Options.Defines = new KList { "AGAIN=1" }, "a.c,b.cpp,c.c,main1.cpp,main2.c", "");
 	Case("include path changed", () => clang.Options.IncludeDirs = new KList { Inc, IncSpaced, Sys }, "a.c,b.cpp,c.c,main1.cpp,main2.c", "");
+	// The same folders with the drive letter in lower case (a shell started in c:\ instead of C:\): on
+	// Windows the record does not see it, so nothing is compiled
+	Case("include path with a lower case drive", () => clang.Options.IncludeDirs = new KList { LowerDrive(Inc), LowerDrive(IncSpaced), LowerDrive(Sys) }, "", "");
 	Case("switch changed", () => { clang.Options.SwitchesCC.Add("-DVIA_SWITCH=1"); }, "a.c,c.c,main2.c", "");
 	Case("compiler name changed", () => { clang.Options.CXX = Path.GetFileNameWithoutExtension(clang.Options.CXX) == "clang++" ? "clang++" + (Host.IsWindows() ? ".exe" : "") : clang.Options.CXX; }, Host.IsWindows() ? "b.cpp,main1.cpp" : "", Host.IsWindows() ? "app1,app2" : "");
 	Case("linker switch changed", () => clang.Options.SwitchesLD = new KList { "-w" }, "", "app1,app2");

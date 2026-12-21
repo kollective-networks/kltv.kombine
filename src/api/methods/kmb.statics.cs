@@ -173,10 +173,12 @@ namespace Kltv.Kombine.Api {
 		/// <param name="command">Command to execute.</param>
 		/// <param name="args">argument array for the command</param>
 		/// <param name="showoutput">if true, shows the output of the command.</param>
+		/// <param name="input">Text written to the input of the command, as it is, which is then closed (see Tool.Input). Never logged.</param>
 		/// <returns>Exitcode from the command.</returns>
-		public static int Exec(string command, string[]? args = null, bool showoutput = false) {
+		public static int Exec(string command, string[]? args = null, bool showoutput = false, string? input = null) {
 			Tool tool = new Tool(command);
 			tool.CaptureOutput = showoutput;
+			tool.Input = input;
 			Tool.ToolResult result = tool.CommandSync(command, args, null);
 			return result.ExitCode;
 		}
@@ -187,10 +189,12 @@ namespace Kltv.Kombine.Api {
 		/// <param name="command">Command to execute.</param>
 		/// <param name="args">argument array for the command</param>
 		/// <param name="showoutput">if true, shows the output of the command.</param>
+		/// <param name="input">Text written to the input of the command, as it is, which is then closed (see Tool.Input). Never logged.</param>
 		/// <returns>Exitcode from the command.</returns>
-		public static int Exec(string command, string? args = null, bool showoutput = false) {
+		public static int Exec(string command, string? args = null, bool showoutput = false, string? input = null) {
 			Tool tool = new Tool(command);
 			tool.CaptureOutput = showoutput;
+			tool.Input = input;
 			Tool.ToolResult result = tool.CommandSync(command, args, null);
 			return result.ExitCode;
 		}
@@ -317,17 +321,18 @@ namespace Kltv.Kombine.Api {
 		/// Generates a build number string based on the current UTC time and the start of the current year.
 		/// </summary>
 		/// <remarks>The build number is calculated using the number of minutes since January 1st of the current year
-		/// in UTC. The prefix "24" corresponds to the year 2024. This method can be used to generate unique, time-based build
-		/// identifiers within a given year.</remarks>
-		/// <returns>A string representing the build number in the format "24XXXXXX", where the numeric portion indicates the number of
+		/// in UTC, prefixed with the last two digits of the given year. The default, 24, keeps the numbers of the callers
+		/// written before the parameter; pass the current year (DateTime.UtcNow.Year) so the prefix follows it.</remarks>
+		/// <param name="year">The year of the prefix: its last two digits are used, so 2026 and 26 both give "26". 24 by default.</param>
+		/// <returns>A string representing the build number in the format "YYXXXXXX", where the numeric portion indicates the number of
 		/// minutes elapsed since the start of the current year, zero-padded to six digits.</returns>
-		public static string GenVersionBuildNumber() {
+		public static string GenVersionBuildNumber(int year = 24) {
 			DateTime currentTime = DateTime.UtcNow;
 			long now = ((DateTimeOffset)currentTime).ToUnixTimeSeconds();
 			DateTime currentYear = new DateTime(DateTime.Now.Year, 1, 1);
-			long year = ((DateTimeOffset)currentYear).ToUnixTimeSeconds();
-			long bn = now - year;
-			string buildNumber = "24" + (bn / 60).ToString("D6");
+			long yearStart = ((DateTimeOffset)currentYear).ToUnixTimeSeconds();
+			long bn = now - yearStart;
+			string buildNumber = (Math.Abs(year) % 100).ToString("D2") + (bn / 60).ToString("D6");
 			return buildNumber;
 		}
 

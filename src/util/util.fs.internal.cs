@@ -27,19 +27,45 @@ namespace Kltv.Kombine {
 		internal static ApiError LastError { get; private set; } = ApiError.None;
 
 		/// <summary>
-		///
+		/// Sets the working folder. On Windows its drive letter is set in upper case: the folder is
+		/// kept as given, and every full path made from it carries that letter, so a shell started in
+		/// c:\ and one started in C:\ would otherwise give different paths, hashes and records.
 		/// </summary>
-		/// <param name="folder"></param>
-		/// <returns></returns>
+		/// <param name="folder">The new working folder.</param>
+		/// <returns>True if it was set, false otherwise (see LastError).</returns>
 		internal static bool SetCurrentFolder(string folder) {
 			LastError = ApiError.None;
 			try {
-				Directory.SetCurrentDirectory(folder);
+				Directory.SetCurrentDirectory(UpperDrive(folder));
 			} catch (Exception ex) {
 				InterpretException(ex, folder);
 				return false;
 			}
 			return true;
+		}
+
+		/// <summary>
+		/// Sets the working folder the process inherited again, with its drive letter in upper case
+		/// (Windows only). Called once at startup, before any full path is made.
+		/// </summary>
+		internal static void NormalizeCurrentFolder() {
+			if (!OperatingSystem.IsWindows())
+				return;
+			string current = GetCurrentFolder();
+			if (current.Length > 0 && UpperDrive(current) != current)
+				SetCurrentFolder(current);
+		}
+
+		/// <summary>
+		/// A path with its drive letter in upper case on Windows; any other path, or on another
+		/// system, as it is.
+		/// </summary>
+		/// <param name="path">The path.</param>
+		/// <returns>The path with an upper case drive letter.</returns>
+		internal static string UpperDrive(string path) {
+			if (OperatingSystem.IsWindows() && path.Length >= 2 && path[1] == ':' && char.IsAsciiLetterLower(path[0]))
+				return char.ToUpperInvariant(path[0]) + path.Substring(1);
+			return path;
 		}
 
 		/// <summary>

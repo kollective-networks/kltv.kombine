@@ -58,6 +58,7 @@ int test(string[] args){
 	Run("Base functions", "00.base/mkb.version.csx", "test", args);
 	Run("Base functions", "00.base/mkb.admin.csx", "test", args);
 	Run("Exit codes", "00.base/mkb.exitcodes.csx", "test", args);
+	Run("Standard input", "00.base/mkb.input.csx", "test", args);
 	Run("Progress", "00.base/mkb.progress.csx", "test", args);
 	Run("Log handler", "00.base/mkb.log.csx", "test", args);
 	Run("Modules", "00.base/mkb.modules.csx", "test", args);

@@ -1,3 +1,18 @@
+## [1.7.26474706]
+
+### Features
+
+- `Tool.Input`, `KeepInputOpen`, `OnStart`, `OnOutput` and `Tool.ToolInput`, and an `input` parameter on `Exec`: a script feeds the standard input of any program it launches, or drives it from what the program prints, sync or async. See doc/api.md, Tool
+
+- `GenVersionBuildNumber(int year = 24)`: the year of the prefix can be given (its last two digits); without it the prefix stays 24. See doc/api.md, Global functions
+
+### Bugfixes
+
+- Clang extension: a resource is compiled with the `IncludeDirs`, the `Defines` and the `ProcessFile` arguments, as a C or C++ unit; a `.rc` including a header from an include folder or using a define of the build failed
+- A launched program never waits on a standard input nobody writes: the input is closed at once when the script gives none, and an exception in an output callback no longer stops the reading of the output. See doc/execution.md, Launched programs
+- Linux and macOS: the cache no longer lands in `kombine/cache` of the working folder when the user has no `.config` folder: the folder is created, and with no home at all mkb stops with an error instead of using the working folder
+- Windows: a shell whose working folder has a lower case drive letter (`c:\`, as VS Code starts its terminals) no longer compiles the scripts and builds the clang outputs again after one with `C:\`, and back. See doc/execution.md, The cache, and doc/extensions/clang.md, Up to date checks
+
 ## [Unreleased]
 
 ### Features

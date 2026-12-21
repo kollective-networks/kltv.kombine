@@ -60,11 +60,15 @@ namespace Kltv.Kombine {
 		/// Initializes the cache folders.
 		/// </summary>
 		internal static void Init() {
-			// Fetch cache folder
-			// In Windows we use the application data (following the standard, not like the microsoft itself with the .dotnet folders)
-			// For linux and osx we use the user profile folder (trying to use the standard as well)
+			// The cache lives in the application data folder of the user: %APPDATA% on Windows, $XDG_CONFIG_HOME
+			// or ~/.config on Linux and macOS. On those, .NET returns an empty path while the folder does not exist
+			// unless asked to create it; an empty path would put the cache in the working folder.
 			try {
-				string baseCacheFolder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
+				string baseCacheFolder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData, System.Environment.SpecialFolderOption.Create);
+				// Still none (no HOME): no cache rather than one relative to the working folder, or one in a shared
+				// temporary folder where another user could leave the compiled states mkb loads
+				if (string.IsNullOrEmpty(baseCacheFolder) || !Path.IsPathRooted(baseCacheFolder))
+					throw new InvalidOperationException("the application data folder of the user cannot be found" + (OperatingSystem.IsWindows() ? " (APPDATA)" : " (set HOME, or XDG_CONFIG_HOME)"));
 				CacheFolder = Path.GetFullPath(Path.Combine(baseCacheFolder, Constants.Cache_Folder));
 				if (!Directory.Exists(CacheFolder))
 					Directory.CreateDirectory(CacheFolder);
@@ -105,8 +109,7 @@ namespace Kltv.Kombine {
 		/// <param name="modulepath">The full path of the module file.</param>
 		/// <returns>The state file name including the cache path.</returns>
 		internal static string ConvertModuleFilename(string modulepath) {
-			string full = Path.GetFullPath(modulepath);
-			byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(full));
+			byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(PathKey(Path.GetFullPath(modulepath))));
 			StringBuilder sb = new StringBuilder();
 			foreach (byte b in hash)
 				sb.Append(b.ToString("x2"));
@@ -199,7 +202,7 @@ namespace Kltv.Kombine {
 			// URLs are used as they come: the key must be the origin itself, no matter from
 			// which folder the script is executed, so remote scripts are cached per origin.
 			if (!(scriptname.StartsWith("http://") || scriptname.StartsWith("https://")))
-				scriptname = Path.GetFullPath(scriptname);
+				scriptname = PathKey(Path.GetFullPath(scriptname));
 			StringBuilder sb = new StringBuilder();
 			byte[] GetHash;
 			using (HashAlgorithm algorithm = SHA256.Create()) {
@@ -217,6 +220,16 @@ namespace Kltv.Kombine {
 				filename  = Path.Combine(CacheStates, hashedName);
 			}
 			return Path.GetFullPath(filename);
+		}
+
+		/// <summary>
+		/// The key of a full path for a cache name: in lower case on Windows, where the file system
+		/// ignores the case, so one script named with another casing finds its cache; as it is elsewhere.
+		/// </summary>
+		/// <param name="full">The full path.</param>
+		/// <returns>The key to hash.</returns>
+		private static string PathKey(string full) {
+			return OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
 		}
 
 	}

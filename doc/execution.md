@@ -99,6 +99,11 @@ cache/scripts/<hash of the URL>.cache          a remote file loaded with #load
 A remote file with the module pragma is a module like a local one, its state keyed by the
 cached copy.
 
+On Windows the path is hashed in lower case, as the file system ignores the case: a script named
+with another casing finds its state. The working folder is kept with its drive letter in upper
+case from the start, so the full paths a script makes (and the records of the extensions that
+hash them) are the same whether the shell started in `c:\` or in `C:\`.
+
 A state records the engine version, whether it was built with debug information, the content
 hash of the file and the content hash of every file it depends on: for a script the files it
 merges with `#load` and the modules it references; for a module the files it loads,
@@ -136,3 +141,17 @@ Its messages are indented one level. Its exit code is returned to the parent; wh
 could not run at all, the parent gets 1 and the reason in `Engine.LastError`.
 
 Ctrl+C kills the tools the script launched, with their children, and exits with 130.
+
+## Launched programs
+
+A program launched with `Exec` or `Tool` gets its standard output and error read by Kombine, and
+its standard input from the script. When the script gives no input, the input is closed as soon
+as the program starts: a program that reads it gets its end and goes on or fails, it never waits
+on an input nobody writes (a prompt for a password or a confirmation fails instead of hanging the
+build). With `Tool.Input` the text is written and the input closed; with `Tool.KeepInputOpen` the
+script drives it while the program runs (see [Tool](api.md#tool)). The input is never logged.
+
+A callback of the script about a program (`OnStdout`, `OnStderr`, `OnOutput`, `OnStart`) that
+throws does not stop the reading of the output: the exception is reported, the input of the
+program is closed, and an abort kills the program. A program launched through the shell
+(`Shell`, `Tool.UseShell`) shares the console instead: its input and output are not redirected.

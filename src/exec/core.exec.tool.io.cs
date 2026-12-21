@@ -58,13 +58,7 @@ namespace Kltv.Kombine {
 			}
 		}
 
-		public void WriteStdin(string text) {
-			// Make sure we have a valid, running process
-			if (CheckForValidProcess() == false)
-				return;
-			if (runningProcess.StartInfo.RedirectStandardInput == true)
-				runningProcess.StandardInput.WriteLine(text);
-		}
+		// The input of the process is written by ChildProcess (WriteInput, CloseInput), queued and never blocking
 		
 
 		

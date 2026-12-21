@@ -179,6 +179,9 @@ them without any class prefix.
 | `KList Glob(string pattern)` | Resolves a glob pattern to a list of files, using the current working directory as base path. |
 | `KList Glob(string folder, string pattern)` | Resolves a glob pattern using the given folder as base path. |
 | `KValue RealPath(KValue path)` | Returns the absolute path for the given path, converted to the underlying OS conventions. Empty on error. |
+| `int Kombine(string script, string action, string[]? args = null, bool exitonerror = true, bool changedir = true, bool search = true)` | Executes a child Kombine script **in the same process** and returns its exit code. If `search` is true the script is looked up through the resolution paths; if `changedir` is true the working directory is switched to the script folder while it runs; if `exitonerror` is true a non-zero result aborts the calling script. When the child cannot run at all (not found, unresolved references, compile error, missing action) it returns 1 without printing anything and `Engine.LastError` holds the reason (see [Engine settings](#engine-settings-engine)); a child that aborted with `Msg.PrintAndAbort` returns 1 with "Script aborted execution: " and its message there. |
+| `int Exec(string command, string[]? args = null, bool showoutput = false, string? input = null)` | Executes a command line tool and returns its exit code. Arguments containing spaces are quoted automatically. `showoutput` echoes the tool output to the console. `input` is written to the tool's standard input, which is then closed (see `Tool.Input`); pass it by name, `input: text`. |
+| `int Exec(string command, string? args = null, bool showoutput = false, string? input = null)` | Same as above taking the arguments as a single string. |
 | `int Kombine(string script, string action, string[]? args = null, bool exitonerror = true, bool changedir = true, bool search = true)` | Executes a child Kombine script **in the same process** and returns its exit code. If `search` is true the script is looked up through the resolution paths; if `changedir` is true the working directory is switched to the script folder while it runs; if `exitonerror` is true a non-zero result aborts the calling script, printing the child's whole reason (the compiler errors, the references not resolved) under the abort line. When the child cannot run at all (not found, unresolved references, compile error, missing action) it returns 1 without printing anything and `Engine.LastError` holds the reason (see [Engine settings](#engine-settings-engine)); a child that aborted with `Msg.PrintAndAbort` returns 1 with "Script aborted execution: " and its message there. |
 | `KombineRun KombineCapture(string script, string action, string[]? args = null, bool changedir = true, bool search = true)` | Executes a child script as `Kombine()` does, with its output kept instead of shown, and never aborts the caller: the result holds the exit code, the error and what the child printed. See [Quiet child runs](#quiet-child-runs). |
 | `int Exec(string command, string[]? args = null, bool showoutput = false)` | Executes a command line tool and returns its exit code. Arguments containing spaces are quoted automatically. `showoutput` echoes the tool output to the console. |
@@ -192,7 +195,7 @@ them without any class prefix.
 | `int MkbMajorVersion()` | Major version number. |
 | `int MkbMinorVersion()` | Minor version number. |
 | `int MkbHexVersion()` | Major+minor version encoded as a hex value. |
-| `string GenVersionBuildNumber()` | Generates a time-based build number: a two digit year prefix followed by the minutes elapsed since January 1st (UTC), zero padded to six digits (e.g. `24072788`). |
+| `string GenVersionBuildNumber(int year = 24)` | Generates a time-based build number: the last two digits of `year` followed by the minutes elapsed since January 1st (UTC), zero padded to six digits (e.g. `24072788`). The default, 24, keeps the numbers of existing callers; pass `DateTime.UtcNow.Year` for the prefix to follow the current year. |
 
 ```csharp
 // Compile every .cpp under src/ and stop on failure
@@ -826,6 +829,10 @@ asynchronously with a concurrency limit. For simple cases prefer the global
 | `bool CaptureOutput` | If true, the tool output (stdout/stderr) is echoed to the console while it runs. Default false. |
 | `OutputFragment? OnStdout` / `OutputFragment? OnStderr` | Called with every fragment the tool writes while it runs, independently of `CaptureOutput`. A fragment ends with the newline or the carriage return that closed it, so a progress indicator redrawn with carriage returns arrives one update at a time. The fragments are still collected in the result. Null by default. |
 | `int Timeout` | Milliseconds a command may run, synchronous or asynchronous. Zero (default) means no limit. When it expires the process and its children are killed and the result is `Failed` with exit code -1 and a last stderr line "timeout after N ms"; the other commands of a batch go on. |
+| `string? Input` | Text written to the standard input of every command once it started, as it is (no newline added), in UTF-8 without BOM; the input is then closed unless `KeepInputOpen`. Null (default) writes nothing and closes the input at once, so a program that reads it gets its end instead of waiting. Never logged nor kept in the result. Ignored with `UseShell`. |
+| `bool KeepInputOpen` | Keeps the input of every command open after `Input`, for the script to drive through the `ToolInput` handed to `OnStart` and `OnOutput`. The script closes it, or it is closed when the command exits, is killed or times out; without `OnStart` or `OnOutput` it is closed as if false. Default false. |
+| `CommandStarted? OnStart` | `void(ToolInput input)`: called once each command started, on the thread that launched it, with the handle of its input. Null by default. |
+| `CommandOutput? OnOutput` | `void(string text, bool error, ToolInput input)`: every fragment a command writes (as `OnStdout` / `OnStderr` deliver them, `error` true for stderr) with the input of that command, to answer what the program printed. Runs on the threads reading the output; writes are queued and never block it. Null by default. |
 | `void CancelCommands()` | Cancels the batch `ExecuteCommands` is running: the queued commands not started yet are not launched and the running ones are killed. May be called from a completion callback (a failed command that must stop the build) or from another thread; `ExecuteCommands` then returns its `Failed` result. Does nothing outside a batch. |
 
 **`Tool.ToolStatus`:** `Undefined`, `Success`, `Failed`, `Warnings`, `NoChanges`, `Pending`.
@@ -846,6 +853,35 @@ asynchronously with a concurrency limit. For simple cases prefer the global
 | `void CommandAsyncWaitAll(uint Limit = 0)` | Blocks until the number of pending commands is at or below `Limit` (0 = wait for all). |
 | `void QueueCommand(string cmd, string args, object? id, CommandAsyncResults? callback)` | Queues a command for `ExecuteCommands`. The `id` is handed back in the callback result to identify the command (e.g. the source filename). |
 | `ToolResult ExecuteCommands(bool AggregateResults = false)` | Executes all the queued commands, respecting `ConcurrentCommands`, and blocks until they finish. Returns a global result (`NoChanges` if nothing was queued; `Failed` if any command failed or could not be launched); with `AggregateResults` the stdout/stderr of every command is aggregated into it. |
+
+### Tool.ToolInput
+
+The standard input of one running command, handed to `OnStart` and `OnOutput`. Writes are queued in
+order and written in UTF-8 without BOM, so a write never blocks whatever the program does; nothing
+written is logged.
+
+| Member | Description |
+| --- | --- |
+| `object? Id` | The id given to the command (`QueueCommand`, `CommandAsync`, `CommandSync`), null if none. |
+| `bool IsOpen` | True while the input can be written. |
+| `bool Write(string text)` / `bool WriteLine(string text)` | Writes the text as it is, or followed by `\n`. False if the input is closed. |
+| `void Close()` | Closes the input once what was written before is written: the program reads its end. |
+
+An exception thrown by `OnStart`, `OnOutput`, `OnStdout` or `OnStderr` closes the input of the command
+and is reported; the output keeps being read. `Msg.PrintAndAbort` there kills the command and aborts the
+script once it is gone (cancels the batch, for queued commands).
+
+```csharp
+Tool tool = new Tool("installer");
+tool.KeepInputOpen = true;
+tool.OnOutput = (string text, bool error, Tool.ToolInput input) => {
+	if (text.Contains("Continue? [y/n]"))
+		input.WriteLine("y");
+	if (text.Contains("Done"))
+		input.Close();
+};
+tool.CommandSync("setup", new[] { "--install" });
+```
 
 ### Tool.ToolResult
 

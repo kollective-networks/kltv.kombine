@@ -57,6 +57,9 @@ namespace Kltv.Kombine {
 			// Remove the handler is bugged at least until .NET 4.5.1 s
 			//
 			Console.CancelKeyPress += new ConsoleCancelEventHandler(CancelExecutionHandler);
+			// The inherited working folder with its drive letter in upper case (Windows), before any full
+			// path is made from it: the cache keys and the records of the extensions hash such paths
+			FSAPI.NormalizeCurrentFolder();
 			// Initialize systems
 			//
 			Config.Initialize();

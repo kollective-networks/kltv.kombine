@@ -141,6 +141,10 @@ int extensions(string[] args){
 	Msg.Print("Testing: env.win.msvc");
 	Run("env.win.msvc", "06.extensions/06.env.win.msvc/mkb.ext.env.win.msvc.csx", "test", args);
 	Msg.Print("----------------------------------------------------------");
+	Msg.Print("");
+	Msg.Print("Testing: nasm");
+	Run("nasm", "06.extensions/07.nasm/mkb.ext.nasm.csx", "test", args);
+	Msg.Print("----------------------------------------------------------");
 	return own ? Report() : 0;
 }
 

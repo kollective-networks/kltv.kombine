@@ -26,7 +26,7 @@ to learn.
 - [Examples](#examples)
 - [Documentation](#documentation)
   - [API reference](doc/api.md): the types, functions and classes available in scripts
-  - [Extensions](doc/extensions.md): [clang](doc/extensions/clang.md), [clang docs](doc/extensions/clang.doc.md), [git](doc/extensions/git.md), [github](doc/extensions/github.md), [bin2cpp](doc/extensions/bin2cpp.md), [bin2obj](doc/extensions/bin2obj.md), [modder](doc/extensions/modder.md), [dotnet docs](doc/extensions/dotnet.doc.md), [env.win.msvc](doc/extensions/env.win.msvc.md)
+  - [Extensions](doc/extensions.md): [clang](doc/extensions/clang.md), [clang docs](doc/extensions/clang.doc.md), [git](doc/extensions/git.md), [github](doc/extensions/github.md), [bin2cpp](doc/extensions/bin2cpp.md), [bin2obj](doc/extensions/bin2obj.md), [nasm](doc/extensions/nasm.md), [modder](doc/extensions/modder.md), [dotnet docs](doc/extensions/dotnet.doc.md), [env.win.msvc](doc/extensions/env.win.msvc.md)
   - [Debugging guide](doc/debug.md)
   - [How Kombine runs a script](doc/execution.md): reference resolution, compilation, the cache and execution
   - [Building the tool](doc/building.md), with the build, test and publish actions
@@ -627,7 +627,7 @@ per check and a summary, and fails the run when a check fails.
 | [03.child](examples/03.child/) | Child scripts, Import/Export and the other sharing methods. |
 | [04.folders](examples/04.folders/) | Files, folders and compression (zip, tar.gz, tar.bz2, tar.xz). |
 | [05.network](examples/05.network/) | Fetching files from HTTP sources; loading extensions by URL. |
-| [06.extensions](examples/06.extensions/) | The provided extensions: clang (a grouped test of every verb, the output modes and the up to date checks, plus lib, dll and exe sub projects), clang docs, git, bin2cpp, bin2obj. |
+| [06.extensions](examples/06.extensions/) | The provided extensions: clang (a grouped test of every verb, the output modes and the up to date checks, plus lib, dll and exe sub projects), clang docs, git, bin2cpp, bin2obj, nasm (assembly linked with a C program built by clang). |
 | [07.extras](examples/07.extras/) | Real-world builds: sdl2 (cloned with git), msys2 package fetching. |
 
 Since the spirit of Kombine is to reuse as much as possible, the reusable build scripts

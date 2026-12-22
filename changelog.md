@@ -1,4 +1,4 @@
-## [unreleased]
+## [1.8.26511201]
 
 ### Features
 

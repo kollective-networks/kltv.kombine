@@ -259,6 +259,18 @@ void TestZip(){
 	Files.WriteTextFile(root + "/tree/content", "data");
 	Check("zip empty directory", Show(Compress.Zip.CompressFolder(root + "/tree", root + "/empty.zip", true, false)
 		&& Compress.Zip.Decompress(root + "/empty.zip", root + "/unpacked") && Folders.Exists(root + "/unpacked/empty")), "true");
+	string archiveInTree = root + "/tree/out.zip";
+	Check("Zip repeated archive inside source", Show(Compress.Zip.CompressFolder(root + "/tree", archiveInTree, true, false)
+		&& Compress.Zip.CompressFolder(root + "/tree", archiveInTree, true, false)
+		&& Compress.Zip.Decompress(archiveInTree, root + "/again")
+		&& !Files.Exists(root + "/again/out.zip") && Files.Exists(root + "/again/content")), "true");
+	string previousArchive = Files.Hash(archiveInTree);
+	Check("Zip rejects an input alias", Show(Compress.Zip.CompressFile(root + "/tree/content", root + "/tree/./content")), "false");
+	if (Host.IsWindows()) {
+		using (var held = new FileStream(root + "/tree/content", FileMode.Open, FileAccess.Read, FileShare.None))
+			Check("Zip locked input", Show(Compress.Zip.CompressFile(root + "/tree/content", archiveInTree)), "false");
+		Check("Zip failed replacement preserves archive", Files.Hash(archiveInTree), previousArchive);
+	}
 	Check("CompressFolder contents", Show(Compress.Zip.CompressFolder("folder1", root + "/contents.zip", true, false)), "true");
 	Compress.Zip.Decompress(root + "/contents.zip", root + "/out2/");
 	Check("folder not included", Show(Files.Exists(root + "/out2/src/file1.txt")), "true");
@@ -298,6 +310,18 @@ void TestTar(){
 	Files.WriteTextFile(root + "/tree/content", "data");
 	Check("tar empty directory", Show(Compress.Tar.CompressFolder(root + "/tree", root + "/empty.tar.gz", true, false)
 		&& Compress.Tar.Decompress(root + "/empty.tar.gz", root + "/unpacked") && Folders.Exists(root + "/unpacked/empty")), "true");
+	string archiveInTree = root + "/tree/out.tar.gz";
+	Check("Tar repeated archive inside source", Show(Compress.Tar.CompressFolder(root + "/tree", archiveInTree, true, false)
+		&& Compress.Tar.CompressFolder(root + "/tree", archiveInTree, true, false)
+		&& Compress.Tar.Decompress(archiveInTree, root + "/again")
+		&& !Files.Exists(root + "/again/out.tar.gz") && Files.Exists(root + "/again/content")), "true");
+	string previousArchive = Files.Hash(archiveInTree);
+	Check("Tar rejects an input alias", Show(Compress.Tar.CompressFile(root + "/tree/content", root + "/tree/./content")), "false");
+	if (Host.IsWindows()) {
+		using (var held = new FileStream(root + "/tree/content", FileMode.Open, FileAccess.Read, FileShare.None))
+			Check("Tar locked input", Show(Compress.Tar.CompressFile(root + "/tree/content", archiveInTree)), "false");
+		Check("Tar failed replacement preserves archive", Files.Hash(archiveInTree), previousArchive);
+	}
 	// Round trip of a folder with every supported compression type (xz is extraction only)
 	(string Ext, TarCompressionType Type)[] types = {
 		(".tar",     TarCompressionType.None),

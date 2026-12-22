@@ -634,7 +634,8 @@ method returns false on failure with the reason in `Compress.Zip.LastError` or
 `Compress.Tar.LastError` (see [Error reporting](#error-reporting)): `NotFound` for a
 missing source or archive, `AlreadyExists` for an existing output with overwrite
 disabled, `NotSupported`, `IoError` or `Failed`. A failed compression leaves no partial
-archive behind.
+archive behind. It preserves the previous archive if writing fails. A single input cannot also
+be its output. Folder compression excludes the destination archive from the input list.
 
 Every operation shows a progress line through `Compress.Progress` (see [Progress](#progress)),
 in the shape "Compressing app.zip: [bar] 45% 120/300 files done"; extractions read
@@ -794,7 +795,7 @@ its copy for itself and its own children, and its parent never sees it.
 | `KValue Registry(KValue name, KValue key, bool ExitIfError = false)` | Fetches a value from the registry, or empty if not found. |
 | `void DumpRegistry()` | Dumps the registry contents (verbose log) for debugging. |
 | `bool Set(string name, object obj, bool ExitIfError = false)` | Shares an object under the given name. Returns false if it was already shared. |
-| `bool SetScoped(string name, object obj, bool ExitIfError = false)` | Shares an object scoped to this script and its children, replacing the one this script had under the name. The object must implement `ICloneable` (`InvalidArgument` otherwise); every child script started afterwards receives its own copy. |
+| `bool SetScoped(string name, object obj, bool ExitIfError = false)` | Shares an object scoped to this script and its children, replacing the one this script had under the name. The object must implement `ICloneable` (`InvalidArgument` otherwise); every child script started afterwards receives its own copy. If cloning fails, the child stops before running. |
 | `object? Get(string name, bool ExitIfError = false)` | Fetches a shared object, or null if it does not exist. Combine with `Cast<T>()` to recover the type. |
 | `void DumpObjects(bool ExitIfError = false)` | Dumps the shared object pool (verbose log) for debugging. |
 
@@ -883,7 +884,7 @@ asynchronously with a concurrency limit. For simple cases prefer the global
 | `bool KeepInputOpen` | Keeps the input of every command open after `Input`, for the script to drive through the `ToolInput` handed to `OnStart` and `OnOutput`. The script closes it, or it is closed when the command exits, is killed or times out; without `OnStart` or `OnOutput` it is closed as if false. Default false. |
 | `CommandStarted? OnStart` | `void(ToolInput input)`: called once each command started, on the thread that launched it, with the handle of its input. Null by default. |
 | `CommandOutput? OnOutput` | `void(string text, bool error, ToolInput input)`: every fragment a command writes (as `OnStdout` / `OnStderr` deliver them, `error` true for stderr) with the input of that command, to answer what the program printed. Runs on the threads reading the output; writes are queued and never block it. Null by default. |
-| `void CancelCommands()` | Cancels the batch `ExecuteCommands` is running: the queued commands not started yet are not launched and the running ones are killed. May be called from a completion callback (a failed command that must stop the build) or from another thread; `ExecuteCommands` then returns its `Failed` result. Does nothing outside a batch. |
+| `void CancelCommands()` | Cancels the batch `ExecuteCommands` is running: the queued commands not started yet are not launched and the running ones are killed. May be called from a completion callback (a failed command that must stop the build) or from another thread; `ExecuteCommands` then returns its `Failed` result. Does nothing outside a batch. Completion callbacks already in progress finish before the batch returns. |
 
 **`Tool.ToolStatus`:** `Undefined`, `Success`, `Failed`, `Warnings`, `NoChanges`, `Pending`.
 

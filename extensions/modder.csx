@@ -334,6 +334,11 @@ public class Modder {
 							entry.KeptKey = exact;
 						}
 					}
+					if (original && Journal != "" && entry.KeptKey == "") {
+						entry.OrgHash = Files.Hash(orgF);
+						if (entry.OrgHash == "")
+							return Fail(file + ": the original could not be read");
+					}
 					entry.Created = MissingFolders(target);
 					plan.Add(entry);
 				}
@@ -429,6 +434,10 @@ public class Modder {
 				return false;
 			if (!LoadJournal(out JournalData? journal))
 				return false;
+			if (Journal != "" && journal == null) {
+				Msg.Print("No journal to restore. The project is unchanged.");
+				return true;
+			}
 			if (journal != null && journal.Phase == "restored") {
 				if (RetireOnRemove)
 					return RetireJournal(journal);
@@ -456,6 +465,12 @@ public class Modder {
 					problems.Add(entry.Path + ": the copy the journal keeps of it is missing or changed: " + KeptPath(entry.Path));
 				else if (!entry.Added && entry.KeptKey == "" && !Files.Exists(Join(Org, entry.Path)))
 					problems.Add(entry.Path + ": the original is missing in " + Org);
+				else if (journal != null && !entry.Added && entry.KeptKey == "") {
+					string original = Join(Org, entry.Path);
+					// Older journals recorded only the comparison key.
+					if (entry.OrgHash != "" ? Files.Hash(original) != entry.OrgHash : Key(original) != entry.OrgKey)
+						problems.Add(entry.Path + ": the original has changed since apply");
+				}
 			}
 			if (problems.Count > 0)
 				return Fail("The mod cannot be removed, nothing was changed:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", problems));
@@ -852,7 +867,7 @@ public class Modder {
 				File.SetAttributes(temp, FileAttributes.Normal);
 			File.SetLastWriteTimeUtc(temp, new DateTime(ticks, DateTimeKind.Utc));
 			string? problem = null;
-			if (Key(temp) != wanted)
+			if (Key(temp) != wanted || (plan.Phase == "restoring" && entry.OrgHash != "" && Files.Hash(temp) != entry.OrgHash))
 				problem = "the source changed during the run";
 			else if (Key(target) != expected)
 				problem = "the project file changed during the run";
@@ -890,6 +905,7 @@ public class Modder {
 		public string Path = "";                         // relative to the project, with '/'
 		public bool Added;                               // there is no original: the mod adds it
 		public string OrgKey = "";                       // the key of the project file before the mod, empty when added
+		public string OrgHash = "";                      // exact bytes in Org when there is no kept copy
 		public long OrgTime;                             // its date, UTC ticks
 		public int OrgAttr = -1;                         // its attributes (Windows)
 		public int OrgMode;                              // its mode (Linux, macOS)
@@ -929,6 +945,7 @@ public class Modder {
 					Path = o["path"]?.GetValue<string>() ?? "",
 					Added = o["added"]?.GetValue<bool>() ?? false,
 					OrgKey = o["orgKey"]?.GetValue<string>() ?? "",
+					OrgHash = o["orgHash"]?.GetValue<string>() ?? "",
 					OrgTime = o["orgTime"]?.GetValue<long>() ?? 0,
 					OrgAttr = o["orgAttr"]?.GetValue<int>() ?? -1,
 					OrgMode = o["orgMode"]?.GetValue<int>() ?? 0,
@@ -962,7 +979,7 @@ public class Modder {
 				created.Add(f);
 			files.Add(new JsonObject {
 				["path"] = e.Path, ["added"] = e.Added,
-				["orgKey"] = e.OrgKey, ["orgTime"] = e.OrgTime, ["orgAttr"] = e.OrgAttr, ["orgMode"] = e.OrgMode,
+				["orgKey"] = e.OrgKey, ["orgHash"] = e.OrgHash, ["orgTime"] = e.OrgTime, ["orgAttr"] = e.OrgAttr, ["orgMode"] = e.OrgMode,
 				["modKey"] = e.ModKey, ["modTime"] = e.ModTime, ["keptKey"] = e.KeptKey, ["temp"] = e.Temp, ["created"] = created
 			});
 		}

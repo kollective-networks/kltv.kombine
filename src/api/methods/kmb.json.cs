@@ -107,19 +107,9 @@ namespace Kltv.Kombine.Api {
 		/// <returns>The Jsonnode which contains the given property and value. Null otherwise</returns>
 		public static JsonNode? Find(this JsonArray i,string name,object value) {
 			foreach (JsonNode? item in i) {
-					if (item == null)
-						continue;
-					if (item is JsonObject){
-						JsonObject o = item.AsObject();
-						if (o.ContainsKey(name)) {
-							 JsonValue? n = o[name]?.AsValue();
-							 // Compare the value using the string representation
-							 if ( (n != null) && ( n.ToString() == value.ToString())){
-								 return item;
-							 }
-						}
-					}
-				}			
+				if (item is JsonObject o && o[name] is JsonValue scalar && scalar.ToString() == value.ToString())
+					return item;
+			}
 			return null;
 		}
 

@@ -2069,9 +2069,10 @@ public class Clang {
 			Msg.Print("clang: the command of " + output + " changed, it will be built", Msg.LogLevels.Verbose);
 			return false;
 		}
-		if (source != null && inputs != null) {
+		if (inputs != null) {
 			var recorded = lines.Skip(2).Select(line => line.Split('\t').Last()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-			if (!recorded.SetEquals(inputs.Append(Path.GetFullPath(source))))
+			IEnumerable<string> current = source == null ? inputs : inputs.Append(Path.GetFullPath(source));
+			if (!recorded.SetEquals(current))
 				return false;
 		}
 		bool refresh = false;

@@ -304,10 +304,21 @@ void TestRepositories(){
 	Git.Add("file3.txt", new AddOptions { Path = Work });
 	Git.Commit(Work, "third", Identity());
 	Git.Push(Work);
+	string untracked = Path.Combine(c1, "file3.txt");
+	Files.WriteTextFile(untracked, "local work");
+	string oldHead = HeadOf(c1);
+	Check("reset rejects an untracked collision", Show(Git.Pull(c1, new PullOptions { Mode = PullMode.Reset, RequireClean = true })) + ", " + Git.LastPull.Status, "false, Dirty");
+	Check("guard preserves file and HEAD", Show(Files.ReadTextFile(untracked).ToString() == "local work" && HeadOf(c1) == oldHead), "true");
+	Files.Delete(untracked);
 	Check("Pull updated", Show(Git.Pull(c1)), "true");
 	Check("LastPull.Status", Git.LastPull.Status.ToString(), "Updated");
 	Check("LastPull.To", Short(Git.LastPull.To), Short(HeadOf(Work)));
 	Check("file3 present", Show(File.Exists(Path.Combine(c1, "file3.txt"))), "true");
+	Check("create local obsolete and moved tags", Show(Git.Tag(c1, "obsolete") && Git.Tag(c1, "retarget") && RawGit(Origin, "tag", "retarget", "main~1")), "true");
+	Check("follow moved tag", Show(Git.Pull(c1, new PullOptions { Tags = true }) && Git.RevParse(c1, "refs/tags/retarget") && Git.LastRevParse != HeadOf(c1)), "true");
+	Check("prune obsolete tag", Show(Git.Pull(c1, new PullOptions { Prune = true }) && !Git.RevParse(c1, "refs/tags/obsolete")), "true");
+	RawGit(Origin, "tag", "-d", "retarget");
+	Git.Tag(c1, "retarget", new TagOptions { Delete = true });
 	// Diverged: a local commit and a remote one
 	File.WriteAllText(Path.Combine(c1, "local.txt"), "local\n");
 	Git.Add("local.txt", new AddOptions { Path = c1 });
@@ -462,11 +473,22 @@ void TestCommits(){
 	File.WriteAllText(Path.Combine(c1, "release.txt"), "release\n");
 	Check("Add", Show(Git.Add("release.txt", new AddOptions { Path = c1 })), "true");
 	Check("Add nothing", Show(Git.Add(new KList(), new AddOptions { Path = c1 })), "false");
+	bool hadDate = Env.Has("GIT_COMMITTER_DATE");
+	string priorDate = Env.Get("GIT_COMMITTER_DATE");
+	Env.Remove("GIT_COMMITTER_DATE");
 	DateTime when = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 	Check("Commit", Show(Git.Commit(c1, "release", new CommitOptions { Name = "Kombine", Email = "kombine@example.com", Date = when, NoVerify = true })), "true");
+	Check("temporary committer date removed", Show(Env.Has("GIT_COMMITTER_DATE")), "false");
 	Git.Info(c1);
 	Check("Info.Author", Git.LastInfo.Author, "Kombine");
 	Check("Info.CommitEpoch", Git.LastInfo.CommitEpoch.ToString(), ((DateTimeOffset)when).ToUnixTimeSeconds().ToString());
+	Env.Set("GIT_COMMITTER_DATE", when.AddDays(1).ToString("o"));
+	Check("failed dated commit", Show(Git.Commit(c1, "nothing", new CommitOptions { Date = when })), "false");
+	Check("caller date restored after failure", Env.Get("GIT_COMMITTER_DATE").ToString(), when.AddDays(1).ToString("o"));
+	if (hadDate)
+		Env.Set("GIT_COMMITTER_DATE", priorDate);
+	else
+		Env.Remove("GIT_COMMITTER_DATE");
 	Check("Commit nothing", Show(Git.Commit(c1, "nothing", Identity())), "false");
 	Check("Commit empty allowed", Show(Git.Commit(c1, "stamp", new CommitOptions { Name = "Kombine", Email = "kombine@example.com", AllowEmpty = true })), "true");
 	Check("Tag annotated", Show(Git.Tag(c1, "v1.1", new TagOptions { Message = "release 1.1" })), "true");

@@ -2007,23 +2007,44 @@ public static class Git {
 			c.Args.Add("--amend");
 		if (o.Sign)
 			c.Args.Add("-S");
-		string? committerDate = null;
+		c.Output = GitOutput.Silent;
+		ToolResult r;
 		if (o.Date.HasValue) {
 			string date = o.Date.Value.ToString("o");
 			c.Args.Add("--date=" + date);
-			// The committer date only comes from the environment; set for this process, inherited by the command
-			committerDate = System.Environment.GetEnvironmentVariable("GIT_COMMITTER_DATE");
-			System.Environment.SetEnvironmentVariable("GIT_COMMITTER_DATE", date);
-		}
-		c.Output = GitOutput.Silent;
-		ToolResult r;
-		try {
+			r = RunWithCommitterDate(c, date);
+		} else {
 			r = Run(c);
-		} finally {
-			if (o.Date.HasValue)
-				System.Environment.SetEnvironmentVariable("GIT_COMMITTER_DATE", committerDate);
 		}
 		return Ok(r) ? true : Fail(r, path);
+	}
+
+	// Git reads the committer date only from the environment. Restore the caller's value,
+	// including absence. Resolve Remove at runtime because this extension also supports 1.6.
+	private static ToolResult RunWithCommitterDate(Command command, string date) {
+		const string name = "GIT_COMMITTER_DATE";
+		var remove = typeof(KValue).Assembly.GetType("Kltv.Kombine.Api.Env")?.GetMethod("Remove", new[] { typeof(KValue) });
+		string missing = Guid.NewGuid().ToString("N");
+		string previous = KValue.Import(name, missing);
+		if (previous == missing && remove == null) {
+			// Kombine 1.6 has no Env.Remove and inherits process variables absent from the script.
+			string? original = System.Environment.GetEnvironmentVariable(name);
+			try {
+				System.Environment.SetEnvironmentVariable(name, date);
+				return Run(command);
+			} finally {
+				System.Environment.SetEnvironmentVariable(name, original);
+			}
+		}
+		((KValue)date).Export(name);
+		try {
+			return Run(command);
+		} finally {
+			if (previous == missing)
+				remove!.Invoke(null, new object[] { (KValue)name });
+			else
+				((KValue)previous).Export(name);
+		}
 	}
 
 	/// <summary>
@@ -2664,9 +2685,7 @@ public static class Git {
 		if (o.ExpectedRemote != null && !SameTarget(origin, o.ExpectedRemote))
 			return Fail(ErrorCode.Different, "the origin is " + Mask(origin) + ", not " + Mask(o.ExpectedRemote), path);
 		if (o.RequireClean) {
-			StatusOptions so = new StatusOptions();
-			so.Untracked = false;
-			if (!Status(path, so))
+			if (!Status(path))
 				return false;
 			if (!LastStatus.Clean) {
 				result.Status = PullStatus.Dirty;
@@ -2697,10 +2716,15 @@ public static class Git {
 				c.Args.Add("--rebase");
 			else
 				c.Args.Add("--no-rebase");
-			if (o.Prune)
+			if (o.Prune) {
 				c.Args.Add("--prune");
-			if (o.Tags)
+				// pull forwards --prune to fetch but has no --prune-tags option.
+				c.Config.Add("fetch.pruneTags=true");
+			}
+			if (o.Tags) {
 				c.Args.Add("--tags");
+				c.Args.Add("--force"); // applies to the fetch, the integration mode still controls HEAD
+			}
 			if (o.Submodules)
 				c.Args.Add("--recurse-submodules");
 		}

@@ -617,6 +617,16 @@ void TestNothingLeftBehind(){
 	clang.Librarian(Objects("a.c", "b.cpp"), Archive());
 	System.Threading.Thread.Sleep(20);
 	Check("library by path made again: linked", clang.Linker(Objects("main1.cpp"), byPath).Status + ", " + (File.GetLastWriteTimeUtc(byPath) > before ? "relinked" : "not relinked"), "Success, relinked");
+	// Resolving a name can change while the flags and all previously recorded files stay identical.
+	string early = Path.Combine(Lib, "early");
+	Folders.Create(early);
+	clang.Options.Libraries = new KList { "core" };
+	clang.Options.LibraryDirs = new KList { early, Lib };
+	string byName = Path.Combine(Bin, "search-order" + BinExt).Replace('\\', '/');
+	Check("link from later directory", clang.Linker(Objects("main1.cpp"), byName).Status.ToString(), "Success");
+	Check("unchanged search order", clang.Linker(Objects("main1.cpp"), byName).Status.ToString(), "NoChanges");
+	Files.Copy(ArchiveFile(), Path.Combine(early, Path.GetFileName(ArchiveFile())), false);
+	Check("new library shadows previous dependency", clang.Linker(Objects("main1.cpp"), byName).Status.ToString(), "Success");
 	// Archives linked whole: an object nothing references, which only registers itself, is kept; the
 	// archive is an input of the link, so the executable follows it when it is made again
 	File.WriteAllText(Path.Combine(Src, "reg.cpp"), "extern int registered;\nstatic int hook = (registered = 7);\n");

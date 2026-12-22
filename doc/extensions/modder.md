@@ -100,7 +100,11 @@ Without a journal, repeat the apply on the same Modder instance.
 Change `Compare` between `Exact` and the others only with no journal open: the journal records
 which one it was written with.
 
-Without a journal, `RemoveMod` restores every file of the mod from `Org`, as earlier versions: a
+With a configured but absent journal, `RemoveMod` leaves the project alone. This makes a
+second removal safe after the first retired the journal. Removal checks the recorded originals
+before restoring files. If one changed, restore it in `Org` and retry with the journal intact.
+
+Without a journal configured, `RemoveMod` restores every file of the mod from `Org`, as earlier versions: a
 local format of the project is lost.
 
 ## Dates

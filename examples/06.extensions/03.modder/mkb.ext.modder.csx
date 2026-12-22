@@ -173,6 +173,15 @@ void TestJournal(){
 	Check("Created folders removed", Show(Folders.Exists(P("src/new"))), "false");
 	Check("Journal retired", Show(Files.Exists(JournalFile)) + " '" + m.State + "'", "false ''");
 	Check("unrelated backup preserved", Text(JournalFile + ".kept/unrelated"), "mine");
+	Folders.Create(P("src/new/deep"));
+	Files.WriteTextFile(P("src/new/deep/added.cc"), "new work");
+	Files.WriteTextFile(P("src/main.cc"), "edited");
+	Check("retired journal leaves new work alone", Show(m.RemoveMod()) + " " + Text(P("src/main.cc")) + " " + Text(P("src/new/deep/added.cc")), "true edited new work");
+	m = Fresh();
+	m.Journal = JournalFile;
+	Check("apply before original changes", Show(m.ApplyMod()), "true");
+	Files.WriteTextFile(Sandbox + "/org/DEPS", "changed upstream");
+	Check("changed original stops all restoration", Show(m.RemoveMod()) + " " + m.State + " " + Tree(), "false applied main=mod util=mod deps=mod added=yes");
 	Modder n = Fresh();
 	n.KeepDates = true;
 	Check("KeepDates needs a journal", Show(n.ApplyMod()) + " " + Has(n.LastError, "needs a journal"), "false true");

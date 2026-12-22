@@ -44,6 +44,7 @@ using Kltv.Kombine.Api;
 using Kltv.Kombine.Types;
 using System;
 using System.IO;
+using System.Net.Http;
 using System.Linq;
 using System.Collections.Generic;
 using static Kltv.Kombine.Api.Statics;
@@ -519,11 +520,51 @@ void TestReleaseVerbs(){
 	Check("UploadAssets", Show(uploaded) + ", " + g.LastError.Kind + ", status " + g.LastError.Status, "false, Unauthorized, status 0");
 	bool published = g.PublishRelease("1");
 	Check("PublishRelease", Show(published) + ", " + g.LastError.Kind + ", status " + g.LastError.Status, "false, Unauthorized, status 0");
+
+	var offline = new OfflineGithub { Owner = "local", Repository = "sample", Token = "fixture" };
+	string[] paths = { "asset.txt" };
+	offline.Size = new FileInfo(paths[0]).Length + 1;
+	Check("wrong asset size", Show(offline.UploadAssets("1", paths)) + ", " + offline.LastError.Kind, "false, Conflict");
+	offline.Size--;
+	offline.Digest = "sha256:" + new string('0', 64);
+	Check("wrong asset bytes", Show(offline.UploadAssets("1", paths)) + ", " + offline.LastError.Kind, "false, Conflict");
+	offline.Digest = "sha256:" + Files.Hash(paths[0]);
+	Check("matching asset", Show(offline.UploadAssets("1", paths)), "true");
+	offline.Digest = "";
+	Check("asset without digest checked by download", Show(offline.UploadAssets("1", paths)), "true");
+	var blob = offline.GetFile("large", "moving");
+	Check("content pinned to metadata", blob?.Sha + " " + blob?.Content, "original first");
+	Check("no writes while verifying assets", offline.Writes.ToString(), "0");
 	EndBanner();
 }
+// Return a different revision if the contents URL is requested twice.
+class OfflineGithub : Github {
+	public long Size;
+	public string Digest = "";
+	public int Writes;
+	private bool moved;
 
-// ------------------------------------------------------------------------------------------------
-// [6/6] Local server
+	protected override HttpResponseMessage Send(HttpRequestMessage request, System.Threading.CancellationToken cancel) {
+		string path = request.RequestUri!.AbsolutePath;
+		if (request.Method != HttpMethod.Get)
+			Writes++;
+		HttpContent body;
+		if (path.EndsWith("/releases/1"))
+			body = new StringContent(System.Text.Json.JsonSerializer.Serialize(new {
+				id = 1, assets = new[] { new { id = 2, name = "asset.txt", state = "uploaded", size = Size, digest = Digest } }
+			}));
+		else if (path.EndsWith("/assets/2"))
+			body = new ByteArrayContent(File.ReadAllBytes("asset.txt"));
+		else if (path.EndsWith("/git/blobs/original"))
+			body = new StringContent("first");
+		else if (path.EndsWith("/contents/large") && !moved) {
+			moved = true;
+			body = new StringContent("""{"path":"large","type":"file","encoding":"none","size":5,"sha":"original"}""");
+		} else
+			body = new StringContent("second");
+		return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = body };
+	}
+}
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
 // Helpers

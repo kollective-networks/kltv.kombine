@@ -80,29 +80,9 @@ namespace Kltv.Kombine.Api {
 				return false;
 			}
 
-			/// <summary>
-			/// Removes a partially written archive after a failure, so nothing misleading is left behind.
-			/// </summary>
-			private static void RemovePartial(string outputFile) {
-				try {
-					if (File.Exists(outputFile))
-						File.Delete(outputFile);
-				} catch (Exception ex) {
-					Msg.PrintWarningMod("Could not remove the partial archive: " + outputFile + " " + ex.Message, ".compress.tar", Msg.LogLevels.Verbose);
-				}
-			}
-
-			/// <summary>
-			/// Checks the output file against the overwrite option, deleting it when allowed.
-			/// </summary>
 			private static bool PrepareOutput(string outputFile, bool overwrite) {
-				if (!Files.Exists(outputFile))
-					return true;
-				if (!overwrite)
+				if (!overwrite && Files.Exists(outputFile))
 					return Fail(ErrorCode.AlreadyExists, "The output file already exists and overwrite is disabled", outputFile);
-				Msg.PrintMod("Overwriting file: " + outputFile, ".compress.tar", Msg.LogLevels.Verbose);
-				if (!Files.Delete(outputFile))
-					return Fail(ErrorCode.AccessDenied, "The existing output file could not be replaced: " + Files.LastError.Message, outputFile);
 				return true;
 			}
 
@@ -164,7 +144,7 @@ namespace Kltv.Kombine.Api {
 				if (!MapCompression(compressionType, outputFile, out CompressionType compType))
 					return false;
 				// The files are collected first: the totals feed the progress line
-				List<ArchiveFile>? files = CollectFiles(folderPaths, includeFolder, out long totalBytes, out ApiError error);
+				List<ArchiveFile>? files = CollectFiles(folderPaths, includeFolder, outputFile, out long totalBytes, out ApiError error);
 				if (files == null)
 					return Fail(error);
 				if (!PrepareOutput(outputFile, overwrite))
@@ -172,7 +152,7 @@ namespace Kltv.Kombine.Api {
 				ArchiveProgress progress = new ArchiveProgress(Reporter(showprogress), "file", "files");
 				progress.Start("Compressing", outputFile, totalBytes, files.Count);
 				try {
-					using (var fs = new FileStream(outputFile, FileMode.Create)) {
+					WriteArchive(outputFile, overwrite, fs => {
 						using (var tar = new TarWriter(fs, new TarWriterOptions(compType, true))) {
 							foreach (ArchiveFile file in files) {
 								Msg.PrintMod("Compressing file: " + file.Entry, ".compress.tar", Msg.LogLevels.Verbose);
@@ -183,12 +163,11 @@ namespace Kltv.Kombine.Api {
 								progress.Entry(file.Size);
 							}
 						}
-					}
+					});
 					progress.Done();
 					return true;
 				} catch (System.Exception ex) {
 					progress.Failed();
-					RemovePartial(outputFile);
 					return Fail(ex, outputFile);
 				}
 			}
@@ -211,21 +190,22 @@ namespace Kltv.Kombine.Api {
 					return false;
 				if (!PrepareOutput(outputFile, overwrite))
 					return false;
+				if (SamePath(filePath, outputFile))
+					return Fail(ErrorCode.InvalidArgument, "The archive would replace its input", filePath);
 				long size = FileSize(filePath);
 				ArchiveProgress progress = new ArchiveProgress(Reporter(showprogress), "file", "files");
 				progress.Start("Compressing", outputFile, size, 1);
 				try {
-					using (var fs = new FileStream(outputFile, FileMode.Create)) {
+					WriteArchive(outputFile, overwrite, fs => {
 						using (var tar = new TarWriter(fs, new TarWriterOptions(compType, true))) {
 							tar.Write(Path.GetFileName(filePath), filePath);
 							progress.Entry(size);
 						}
-					}
+					});
 					progress.Done();
 					return true;
 				} catch (System.Exception ex) {
 					progress.Failed();
-					RemovePartial(outputFile);
 					return Fail(ex, outputFile);
 				}
 			}

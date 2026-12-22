@@ -311,6 +311,15 @@ void TestFailures(){
 	Check("duplicate name", Show(c.Generate(Inputs("a.bin", "a.bin"), Outputs("a.bin", "b.obj"))) + ", " + c.LastError.Code, "false, InvalidArgument");
 	// Two binaries writing the same object under two spellings would overwrite each other
 	Check("same output, two spellings", Show(c.Generate(Inputs("a.bin", "b.bin"), new KList { Gen + "/a.obj", Gen + "/./a.obj" })) + ", " + c.LastError.Code, "false, InvalidArgument");
+	string original = Files.Hash(In + "/b.bin");
+	Check("output would replace input", Show(c.Generate(Inputs("a.bin", "b.bin"), new KList { In + "/./b.bin", Gen + "/other.obj" })), "false");
+	Check("single output would replace input", Show(c.Generate(Inputs("b.bin"), (KValue)(In + "/./b.bin"))), "false");
+	Check("input unchanged", Files.Hash(In + "/b.bin"), original);
+	Check("output overlaps record", Show(c.Generate(Inputs("a.bin", "b.bin"), new KList { Gen + "/pair", Gen + "/pair.kdep" })), "false");
+	c.Generate(Inputs("a.bin"), Outputs("a.bin"));
+	string record = Gen + "/a.obj.kdep";
+	Files.WriteTextFile(record, Files.ReadTextFile(record).ToString().Replace("\"date\":", "\"date\":\"bad\",\"old\":"));
+	Check("malformed record rebuilt", Show(c.Generate(Inputs("a.bin"), Outputs("a.bin"))) + ", " + Counts(c), "true, 1 generated, 0 up to date, 0 failed");
 	string machine = c.Machine;
 	c.Machine = "mips";
 	Check("unknown machine", Show(c.Generate(Inputs("a.bin"), Outputs("a.bin"))) + ", " + c.LastError.Code, "false, InvalidArgument");

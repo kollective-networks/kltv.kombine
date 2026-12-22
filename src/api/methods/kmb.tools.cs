@@ -262,7 +262,7 @@ namespace Kltv.Kombine.Api {
 		/// <summary>
 		/// Flag to indicate if we need to cancel further executions, clear and exit inmediately
 		/// </summary>
-		private bool CancelExecution = false;
+		private volatile bool CancelExecution = false;
 
 		/// <summary>
 		/// The asynchronous commands of this tool still running, so a cancellation kills only them.
@@ -281,8 +281,8 @@ namespace Kltv.Kombine.Api {
 		}
 
 		/// <summary>
-		/// Kills the running asynchronous commands of this tool. The exit delegates of the killed processes do not
-		/// run (their handles are disposed by the kill), so the pending count is reset for the next batch.
+		/// Claims commands that haven't entered their completion callback. A callback already
+		/// in progress owns its pending count until it has delivered its result.
 		/// </summary>
 		private void KillRunning() {
 			List<ChildProcess> copy;
@@ -297,7 +297,9 @@ namespace Kltv.Kombine.Api {
 					Msg.PrintMod("Error killing a cancelled command: " + p.Name + " Message: " + ex.Message, ".tool", Msg.LogLevels.Debug);
 				}
 			}
-			Interlocked.Exchange(ref PendingAsyncTasks, 0);
+			Interlocked.Add(ref PendingAsyncTasks, -copy.Count);
+			while (Interlocked.Read(ref PendingAsyncTasks) > 0)
+				Finished.WaitOne(10);
 		}
 
 		/// <summary>
@@ -447,8 +449,8 @@ namespace Kltv.Kombine.Api {
 				KillRunning();
 			Msg.PrintMod("Finished all the async commands.", ".tool", Msg.LogLevels.Debug);
 			// Fetch the results / elaborate global result
-			ToolStatus status = ToolStatus.Success;
-			int offendingExitCode = 0;
+			ToolStatus status = CancelExecution ? ToolStatus.Failed : ToolStatus.Success;
+			int offendingExitCode = CancelExecution ? -1 : 0;
 			List<string> astdout = new List<string>();
 			List<string> astderr = new List<string>();
 			foreach (AsyncCommand c in asyncCommands) {
@@ -489,7 +491,7 @@ namespace Kltv.Kombine.Api {
 		/// <summary>
 		/// Internal counter for async pending tasks
 		/// </summary>
-		private UInt64 PendingAsyncTasks;
+		private long PendingAsyncTasks;
 
 		/// <summary>
 		/// Delegate to deliver tool execution results
@@ -506,8 +508,6 @@ namespace Kltv.Kombine.Api {
 		/// <param name="id">Optional, id to be attached in the child process control code. </param>
 		/// <returns>ToolResult type with partial execution information. </returns>
 		public ToolResult CommandAsync(string cmd,string args,CommandAsyncResults? CommandAsyncResult,object? id = null) {
-			// Increase the number of pending tasks
-			Interlocked.Increment(ref PendingAsyncTasks);
 			// Prepare the result and the process to be launched
 			ToolResult res = new(Array.Empty<string>(), Array.Empty<string>(), ToolStatus.Failed, -1);
 			ChildProcess p = new ChildProcess(cmd, args);
@@ -533,13 +533,19 @@ namespace Kltv.Kombine.Api {
 			if (CommandAsyncResult != null)
 				p.UserData = CommandAsyncResult;
 			ToolInput input = AttachInput(p, id);
-			if (p.Launch() == false) {
-				Msg.PrintWarningMod("Error launching async. Could not launch: " + cmd, ".tool." + ToolTag, Msg.LogLevels.Verbose);
-				Interlocked.Decrement(ref PendingAsyncTasks);
-				return res;
-			}
+			// A short command can exit before Launch returns. Register ownership first.
 			lock (Running) {
 				Running.Add(p);
+				Interlocked.Increment(ref PendingAsyncTasks);
+			}
+			if (!p.Launch()) {
+				lock (Running) {
+					if (Running.Remove(p))
+						Interlocked.Decrement(ref PendingAsyncTasks);
+				}
+				Finished.Set();
+				Msg.PrintWarningMod("Error launching async. Could not launch: " + cmd, ".tool." + ToolTag, Msg.LogLevels.Verbose);
+				return res;
 			}
 			// The same time limit as the synchronous commands, enforced by a watchdog since nobody waits on it
 			if (Timeout > 0)
@@ -555,8 +561,18 @@ namespace Kltv.Kombine.Api {
 		/// <param name="proc"></param>
 		private void CommandAsyncFinished(ChildProcess proc) {
 			lock (Running) {
-				Running.Remove(proc);
+				if (!Running.Remove(proc))
+					return; // KillRunning already claimed this command.
 			}
+			try {
+				DeliverResult(proc);
+			} finally {
+				Interlocked.Decrement(ref PendingAsyncTasks);
+				Finished.Set();
+			}
+		}
+
+		private void DeliverResult(ChildProcess proc) {
 			// An abort raised by a callback about this command (its output, its start) cancels the batch, as an
 			// abort of the completion callback does
 			if (proc.CallbackException is ScriptAbortException)
@@ -585,10 +601,6 @@ namespace Kltv.Kombine.Api {
 				// Note: for queued commands the result is stored on the command instance by the
 				// wrapper delegate set in ExecuteCommands, so no id matching is required here.
 			}
-			// And finally this task has been finished
-			Interlocked.Decrement(ref PendingAsyncTasks);
-			Finished.Set();
-			return;
 		}
 
 		/// <summary>
@@ -601,7 +613,7 @@ namespace Kltv.Kombine.Api {
 		/// Waits for all the pending tasks to complete (or by given threshold) 
 		/// </summary>
 		public void CommandAsyncWaitAll(uint Limit = 0) {
-			UInt64 Pending = Interlocked.Read(ref PendingAsyncTasks);
+			long Pending = Interlocked.Read(ref PendingAsyncTasks);
 			while (Pending > Limit) {
 				// Woken by the completion of a command; the timeout keeps the cancellation checks alive
 				Finished.WaitOne(10);

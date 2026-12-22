@@ -25,6 +25,10 @@ class TestObject{
 	public KList List {get;set;} = new KList();
 }
 
+class Uncopyable : ICloneable {
+	public object Clone() => throw new InvalidOperationException("clone failed");
+}
+
 // A scoped object must copy itself: every child script receives its own copy
 class ScopedObject : ICloneable{
 	public string Name {get;set;} = string.Empty;
@@ -109,6 +113,14 @@ int test(string[] args){
 	string fixture = "-kfile:child03/context.csx";
 	Check("argument boundaries", bounded.CommandSync(mkb, new[] { fixture, "arguments", "one\ttwo", "three", "space here\\", "a\"b" }).ExitCode.ToString(), "0");
 	Check("nested callback command", bounded.CommandSync(mkb, new[] { fixture, "callback" }).ExitCode.ToString(), "0");
+	Check("cancellation drains callbacks before reuse", bounded.CommandSync(mkb, new[] { fixture, "cancel" }).ExitCode.ToString(), "0");
+	Env.Set("KMB_REMOVE_BEFORE_LAUNCH", "original");
+	Check("tool does not inherit removed values", bounded.CommandSync(mkb, new[] { fixture, "remove" }).ExitCode.ToString(), "0");
+	Env.Remove("KMB_REMOVE_BEFORE_LAUNCH");
+	Share.SetScoped("bad-copy", new Uncopyable());
+	var refused = KombineCapture("child03/context.csx", "move");
+	Check("scoped clone failure stops child", Show(!refused.Succeeded && refused.Error.Message.Contains("bad-copy")), "true");
+	Share.SetScoped("bad-copy", new ScopedObject());
 	string caller = Folders.GetCurrentFolder();
 	Check("child pushes another folder", KombineCapture("child03/context.csx", "move").ExitCode.ToString(), "0");
 	Check("caller folder restored", Folders.GetCurrentFolder(), caller);

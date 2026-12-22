@@ -114,7 +114,7 @@ dependencies; a script updating living repositories sets `Merge`.
 | `bool Submodules` | true | Submodules updated after the pull. |
 | `bool Prune` | false | Branches and tags deleted on the remote forgotten. |
 | `bool Tags` | false | Every tag downloaded, moved tags followed. |
-| `bool RequireClean` | false | A tree with uncommitted changes is refused: false with the `Dirty` status. |
+| `bool RequireClean` | false | A tree with uncommitted changes is refused: false with the `Dirty` status. This includes untracked files even in Reset mode. |
 | `string? ExpectedRemote` | null | The origin must name this repository (any form of the URL), else false with `Different`. |
 | `bool? Inherit`, `string[]? Config`, `int Retries`, `GitOutput? Output`, `int Timeout` | | As in `Clone`. |
 

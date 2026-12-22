@@ -34,6 +34,8 @@ int verify(string[] args) {
 	}
 
 	TestGroup("Parsers");
+	var items = System.Text.Json.Nodes.JsonNode.Parse("""[{"id":{"x":1}},{"id":"wanted"}]""")!.AsArray();
+	Check(items.Find("id", "wanted") == items[1], "Find skips nested properties");
 	var yaml = Yaml.LoadFile("implicit.yml");
 	Check(yaml?.Value is List<Yaml.YamlObject> objects && objects.Count == 1, "Implicit YAML document");
 	string xml = Path.GetFullPath("inline.xml");
@@ -75,6 +77,32 @@ int verify(string[] args) {
 		Check(Refused(() => VerifyPackages(version, built)), "Reject missing packages");
 		DeleteReleaseState();
 		Check(PendingRelease() == "", "Checkpoint removed on completion");
+
+		// Interrupt after writing or staging each expected edit. No remote is configured.
+		LocalGit("config", "user.name", "Kombine Test");
+		LocalGit("config", "user.email", "test@kombine.local");
+		LocalGit("config", "commit.gpgsign", "false");
+		const string retry = "1.2.4";
+		Files.WriteTextFile("changelog.md", "## [unreleased]\n\n- Test\n");
+		LocalGit("commit", "-qam", "next build");
+		foreach (string file in Packages())
+			Files.WriteTextFile(file, "new package");
+		SaveReleaseState(retry, LocalGit("rev-parse", "HEAD"));
+		DateChangelog(retry);
+		Check(PendingChangelogChange(retry) == "Release " + retry, "Interrupted dating recognized");
+		LocalGit("add", "changelog.md");
+		CommitChangelog(retry, "Release " + retry);
+		LocalGit("tag", "Release-" + retry);
+		string dated = Files.ReadTextFile("changelog.md");
+		Files.WriteTextFile("changelog.md", dated + "user changes\n");
+		Check(Refused(() => PendingChangelogChange(retry)), "Unrelated changelog edit refused");
+		Files.WriteTextFile("changelog.md", ReopenedText(dated));
+		LocalGit("add", "changelog.md");
+		CommitChangelog(retry, "Release " + retry);
+		Check(LocalGit("rev-parse", "HEAD") == LocalGit("rev-parse", "Release-" + retry), "No duplicate release commit");
+		CommitChangelog(retry, ReopenSubject);
+		Check(LocalGit("log", "-1", "--format=%s") == ReopenSubject && !Refused(() => CheckResumedSource(retry)), "Resume after reopened changelog");
+		DeleteReleaseState();
 
 		Folders.Create("src");
 		Files.WriteTextFile("src/version.cs", "stamped");

@@ -67,6 +67,8 @@ public class GithubAsset {
 	public string State { get; set; } = "";
 	/// <summary>The size in bytes.</summary>
 	public long Size { get; set; } = 0;
+	/// <summary>Content digest reported by the host, when available.</summary>
+	public string Digest { get; set; } = "";
 }
 
 /// <summary>The account a token belongs to.</summary>
@@ -636,6 +638,10 @@ public class Github {
 		return text;
 	}
 
+	/// <summary>Send one request without following redirects. Overridden by offline API tests.</summary>
+	protected virtual HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancel) =>
+		Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).GetAwaiter().GetResult();
+
 	/// <summary>
 	/// Sends a request and follows its redirects, the token sent only to GitHub's own hosts. Returns
 	/// the response, its headers read; the caller disposes it.
@@ -654,7 +660,7 @@ public class Github {
 			}
 			if (content != null)
 				request.Content = content();
-			HttpResponseMessage response = Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).GetAwaiter().GetResult();
+			HttpResponseMessage response = Send(request, cancel);
 			int code = (int)response.StatusCode;
 			bool redirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 			if (!redirect || response.Headers.Location == null)
@@ -1189,8 +1195,13 @@ public class Github {
 		string content = "";
 		string encoding = S(root, "encoding");
 		if (encoding != "base64" || (S(root, "content").Length == 0 && L(root, "size") > 0)) {
-			// Not inline (a file over 1 MB comes with the encoding "none" and no content): read raw
-			Reply? raw = Call("GET", url, accept: "application/vnd.github.raw");
+			// A branch can advance between requests. Read the immutable blob named by the metadata.
+			string blob = S(root, "sha");
+			if (blob.Length == 0) {
+				Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Message = "missing blob SHA for " + path });
+				return null;
+			}
+			Reply? raw = Call("GET", Repo(owner, repo) + "/git/blobs/" + Q(blob), accept: "application/vnd.github.raw+json");
 			if (raw == null)
 				return null;
 			content = raw.Body;
@@ -1427,7 +1438,8 @@ public class Github {
 					Id = L(a, "id").ToString(),
 					Name = S(a, "name"),
 					State = S(a, "state"),
-					Size = L(a, "size")
+					Size = L(a, "size"),
+					Digest = S(a, "digest")
 				};
 				release.Assets[asset.Name] = asset;
 			}
@@ -1514,7 +1526,7 @@ public class Github {
 
 	/// <summary>
 	/// Uploads an array of files as assets to the specified GitHub release.
-	/// An asset the release already has, complete, is skipped; one whose upload did not finish is
+	/// An asset the release already has, complete and byte-identical, is skipped; one whose upload did not finish is
 	/// deleted and uploaded again. So a run that failed halfway can be run again as it is.
 	/// </summary>
 	/// <param name="releaseId">The ID of the release to upload assets to.</param>
@@ -1540,7 +1552,9 @@ public class Github {
 			}
 			if (release.Assets.TryGetValue(fileName, out GithubAsset? existing)) {
 				if (existing.State == "uploaded") {
-					Verbose("asset already on the release: " + fileName);
+					if (!VerifyAsset(existing, filePath, Repo(owner, repo) + "/releases/assets/" + Q(existing.Id)))
+						return false;
+					Verbose("verified asset already on the release: " + fileName);
 					continue;
 				}
 				if (Call("DELETE", Repo(owner, repo) + "/releases/assets/" + Q(existing.Id), write: true) == null)
@@ -1552,6 +1566,45 @@ public class Github {
 			Verbose("asset uploaded: " + fileName);
 		}
 		return true;
+	}
+
+	// Never replace a completed asset on retry. Older hosts may omit the digest, so verify
+	// those by reading the asset itself without keeping a second copy on disk.
+	private bool VerifyAsset(GithubAsset asset, string path, string url) {
+		using var cts = new CancellationTokenSource(Timeout);
+		try {
+			string local = Files.Hash(path);
+			if (local.Length == 0) {
+				Fail(new GithubError { Kind = GithubErrorKind.Failed, Method = "GET", Url = url, Message = "cannot hash " + path });
+				return false;
+			}
+			if (new FileInfo(path).Length == asset.Size) {
+				string digest = asset.Digest;
+				if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) {
+					using var response = Exchange("GET", url, null, "application/octet-stream", cts.Token);
+					if (!response.IsSuccessStatusCode) {
+						Fail(Classify("GET", url, Read(response, response.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult())));
+						return false;
+					}
+					using Stream stream = response.Content.ReadAsStreamAsync(cts.Token).GetAwaiter().GetResult();
+					using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+					byte[] buffer = new byte[81920];
+					int count;
+					while ((count = stream.ReadAsync(buffer, 0, buffer.Length, cts.Token).GetAwaiter().GetResult()) > 0) {
+						hash.AppendData(buffer, 0, count);
+						cts.CancelAfter(Timeout);
+					}
+					digest = "sha256:" + Convert.ToHexString(hash.GetHashAndReset());
+				}
+				if (string.Equals(digest, "sha256:" + local, StringComparison.OrdinalIgnoreCase))
+					return true;
+			}
+			Fail(new GithubError { Kind = GithubErrorKind.Conflict, Method = "GET", Url = url, Message = "uploaded asset differs from " + path });
+			return false;
+		} catch (Exception e) when (e is not Kltv.Kombine.ScriptAbortException) {
+			Fail(NetworkError("GET", url, e, cts.IsCancellationRequested));
+			return false;
+		}
 	}
 
 	/// <summary>Uploads a file as an asset; the timeout counts the time without progress.</summary>

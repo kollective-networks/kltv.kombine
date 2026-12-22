@@ -176,7 +176,8 @@ namespace Kltv.Kombine {
 					try {
 						main.State.SharedObjects[name] = cloneable.Clone();
 					} catch (Exception e) {
-						Msg.PrintWarningMod("The scoped object " + name + " could not be copied for " + script + ", which shares the parent's: " + e.Message, ".main");
+						Engine.LastError = new ApiError(ErrorCode.Failed, "Cannot copy scoped object " + name + ": " + e.Message, script);
+						return Constants.ExitCodeFailure;
 					}
 				}
 			}

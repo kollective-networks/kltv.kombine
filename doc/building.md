@@ -113,7 +113,9 @@ Every stage can be run again. Once the packages are built, the version is kept i
 `out/pkg/release.state` until the release is finished: a failure after that (a push refused, the
 network gone during an upload) is finished by running `mkb release` again, which resumes with the
 same version without building again, keeps the commit and the tag already made, skips the packages
-already on the GitHub release and uploads again one whose upload did not finish. `mkb release restart`
+already on the GitHub release and uploads again one whose upload did not finish. A completed upload must match the package size and SHA-256.
+Resume accepts only the expected changelog edit for the interrupted step, including a staged reopen.
+`mkb release restart`
 discards the release in progress instead. With `check`, `restart` discards nothing: it says what it
 would discard and checks as if it had. The state also records the commit the packages were built
 from, and a resume refuses to go on unless HEAD is that commit, the release commit on top of it, or

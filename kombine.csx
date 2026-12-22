@@ -218,7 +218,7 @@ void ReleasePublic(bool checkOnly, bool skipTests) {
 	DateChangelog(version);
 	CommitTagPush(version);
 	PublishOnGithub(github, version);
-	ReopenChangelog();
+	ReopenChangelog(version);
 	DeleteReleaseState();
 	Msg.Print("");
 	Msg.Print("Release " + version + " published.");
@@ -242,13 +242,14 @@ void Preflight(Github github, bool resuming, string version) {
 	foreach (KList list in new[] { status.Modified, status.Added, status.Deleted, status.Renamed, status.Untracked, status.Conflicts })
 		foreach (KValue f in list)
 			changes.Add(f);
-	if (resuming)
-		changes.RemoveAll(f => f == "changelog.md");
+	if (resuming && status.Modified.Any(f => (string)f == "changelog.md") && PendingChangelogChange(version) != "")
+		changes.Remove("changelog.md");
 	if (changes.Count > 0)
 		Msg.PrintAndAbort("The tree has uncommitted changes: " + string.Join(", ", changes.Take(10)) + (changes.Count > 10 ? "..." : "") + ". Commit or stash them first.");
 	if (!Git.Fetch("."))
 		Msg.PrintAndAbort("git fetch failed: " + Git.LastError.Message);
-	Git.Status(".");
+	if (!Git.Status("."))
+		Msg.PrintAndAbort("git status after fetch failed: " + Git.LastError.Message);
 	if (Git.LastStatus.Behind > 0)
 		Msg.PrintAndAbort("main is " + Git.LastStatus.Behind + " commits behind " + Git.LastStatus.Upstream + ": pull first.");
 	Msg.Print("Repository: main, nothing uncommitted, " + Git.LastStatus.Ahead + " commits to push.");
@@ -432,6 +433,57 @@ void PackTool(string rid, string tool, string package) {
 	Folders.Delete("../out/pkg/stage/", true);
 }
 
+const string ReopenSubject = "Open the unreleased section of the changelog";
+
+string DatedText(string text, string version) {
+	int at = text.IndexOf(Unreleased, StringComparison.OrdinalIgnoreCase);
+	if (at < 0)
+		Msg.PrintAndAbort("changelog.md has no " + Unreleased + " section.");
+	return text.Substring(0, at) + "## [" + version + "]" + text.Substring(at + Unreleased.Length);
+}
+
+string ReopenedText(string text) {
+	int first = text.IndexOf("## [");
+	if (first >= 0 && text.Substring(first).StartsWith(Unreleased, StringComparison.OrdinalIgnoreCase))
+		return text;
+	string eol = text.Contains("\r\n") ? "\r\n" : "\n";
+	string section = Unreleased + eol + eol + "### Features" + eol + eol + "### Bugfixes" + eol + eol;
+	return first >= 0 ? text.Insert(first, section) : section + text;
+}
+
+// Only the exact edit made by an interrupted stage may be staged or committed on retry.
+string PendingChangelogChange(string version) {
+	string ReadGit(params string[] args) {
+		var result = new Tool("release").CommandSync("git", args);
+		if (result.ExitCode != 0)
+			Msg.PrintAndAbort("Cannot verify the changelog against Git.");
+		return string.Concat(result.Stdout).Replace("\r\n", "\n");
+	}
+	string head = ReadGit("rev-parse", "HEAD").Trim();
+	string before = ReadGit("show", "HEAD:changelog.md");
+	string index = ReadGit("show", ":changelog.md");
+	bool dating = head == PendingCommit();
+	if (!dating && (!Git.RevParse(".", "refs/tags/Release-" + version + "^{commit}") || Git.LastRevParse != head))
+		Msg.PrintAndAbort("The edited changelog is not on the build or release commit.");
+	string expected = dating ? DatedText(before, version) : ReopenedText(before);
+	string current = Files.ReadTextFile("changelog.md").ToString().Replace("\r\n", "\n");
+	if (expected == before || current != expected || (index != before && index != expected))
+		Msg.PrintAndAbort("The changelog contains edits outside the pending release step. Preserve those edits before resuming.");
+	return dating ? "Release " + version : ReopenSubject;
+}
+
+void CommitChangelog(string version, string subject) {
+	if (!Git.Status("."))
+		Msg.PrintAndAbort("Cannot check the changelog: " + Git.LastError.Message);
+	if (!Git.LastStatus.Modified.Any(f => (string)f == "changelog.md"))
+		return;
+	if (PendingChangelogChange(version) != subject)
+		return;
+	if (!Git.Add(new KList { "changelog.md" }, new AddOptions { Path = "." }) || !Git.Commit(".", subject))
+		Msg.PrintAndAbort("The changelog was not committed: " + Git.LastError.Message);
+	Msg.Print("Committed: " + subject);
+}
+
 /// <summary>
 /// Dates the notes: the unreleased heading of changelog.md becomes the heading of the version. Done
 /// already when the heading of the version is there.
@@ -444,10 +496,7 @@ void DateChangelog(string version) {
 		Msg.Print("changelog.md is dated " + version + " already.");
 		return;
 	}
-	int at = text.IndexOf(Unreleased, StringComparison.OrdinalIgnoreCase);
-	if (at < 0)
-		Msg.PrintAndAbort("changelog.md has neither '" + Unreleased + "' nor '" + heading + "'.");
-	text = text.Substring(0, at) + heading + text.Substring(at + Unreleased.Length);
+	text = DatedText(text, version);
 	if (!Files.WriteTextFile("changelog.md", text))
 		Msg.PrintAndAbort("changelog.md not written: " + Files.LastError.Message);
 	Msg.Print("changelog.md: '" + Unreleased + "' is now '" + heading + "'.");
@@ -461,14 +510,7 @@ void CommitTagPush(string version) {
 	Stage("Git");
 	string tag = "Release-" + version;
 	string subject = "Release " + version;
-	Git.Status(".");
-	if (Git.LastStatus.Modified.Any(f => (string)f == "changelog.md")) {
-		if (!Git.Add(new KList { "changelog.md" }, new AddOptions { Path = "." }))
-			Msg.PrintAndAbort("git add changelog.md failed: " + Git.LastError.Message);
-		if (!Git.Commit(".", subject))
-			Msg.PrintAndAbort("The release commit failed: " + Git.LastError.Message);
-		Msg.Print("Committed: " + subject);
-	}
+	CommitChangelog(version, subject);
 	if (Git.RevParse(".", "refs/tags/" + tag + "^{commit}")) {
 		// Reused only on the release commit of the packages
 		string tagged = Git.LastRevParse;
@@ -505,6 +547,7 @@ void PublishOnGithub(Github github, string version) {
 	if (releaseId == "")
 		Msg.PrintAndAbort("The GitHub release " + tag + " was not created: " + github.LastError);
 	Msg.Print("GitHub release " + tag + ": id " + releaseId + ".");
+	VerifyPackages(version, PendingCommit());
 	if (!github.UploadAssets(releaseId, Packages()))
 		Msg.PrintAndAbort("The packages were not uploaded: " + github.LastError + ". Run 'mkb release' again to finish.");
 	Msg.Print("Packages uploaded.");
@@ -517,23 +560,15 @@ void PublishOnGithub(Github github, string version) {
 /// Opens the next changes: a new unreleased section at the top of changelog.md, committed and pushed.
 /// Done already when the first section is the unreleased one.
 /// </summary>
-void ReopenChangelog() {
+void ReopenChangelog(string version) {
 	Stage("Next changes");
 	string text = Files.ReadTextFile("changelog.md");
-	int first = text.IndexOf("## [");
-	if (first >= 0 && text.Substring(first).StartsWith(Unreleased, StringComparison.OrdinalIgnoreCase)) {
-		Msg.Print("changelog.md has its unreleased section already.");
-	} else {
-		string eol = text.Contains("\r\n") ? "\r\n" : "\n";
-		string section = Unreleased + eol + eol + "### Features" + eol + eol + "### Bugfixes" + eol + eol;
-		text = first >= 0 ? text.Insert(first, section) : section + text;
-		if (!Files.WriteTextFile("changelog.md", text))
-			Msg.PrintAndAbort("changelog.md not written: " + Files.LastError.Message);
-		if (!Git.Add(new KList { "changelog.md" }, new AddOptions { Path = "." }) || !Git.Commit(".", "Open the unreleased section of the changelog"))
-			Msg.PrintAndAbort("The unreleased section was not committed: " + Git.LastError.Message);
-		Msg.Print("changelog.md: '" + Unreleased + "' opened for the next changes.");
-	}
-	Git.Status(".");
+	string reopened = ReopenedText(text);
+	if (text != reopened && !Files.WriteTextFile("changelog.md", reopened))
+		Msg.PrintAndAbort("changelog.md not written: " + Files.LastError.Message);
+	CommitChangelog(version, ReopenSubject);
+	if (!Git.Status("."))
+		Msg.PrintAndAbort("Cannot check main: " + Git.LastError.Message);
 	if (Git.LastStatus.Ahead > 0 && !Git.Push("."))
 		Msg.PrintAndAbort("The push of main failed: " + Git.LastError.Message);
 }

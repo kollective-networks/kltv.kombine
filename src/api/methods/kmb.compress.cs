@@ -40,16 +40,38 @@ namespace Kltv.Kombine.Api {
 		/// </summary>
 		private readonly record struct ArchiveFile(string Path, string Entry, long Size);
 
+		private static bool SamePath(string first, string second) =>
+			string.Equals(Path.GetFullPath(first), Path.GetFullPath(second),
+				OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+		// Commit only after the writer and stream have closed, including all archive trailers.
+		private static void WriteArchive(string path, bool overwrite, Action<FileStream> write) {
+			string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			bool owned = false;
+			try {
+				using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+					owned = true;
+					write(stream);
+				}
+				File.Move(temp, path, overwrite);
+				owned = false;
+			} finally {
+				if (owned)
+					File.Delete(temp);
+			}
+		}
+
 		/// <summary>
 		/// Collects the files of the folders with their entry names and the total size, which feeds the
 		/// progress line. Entry names use '/' so the archives are portable whatever the host.
 		/// </summary>
 		/// <param name="folderPaths">Folders to collect.</param>
+		/// <param name="outputFile">Skip an earlier archive inside the input tree.</param>
 		/// <param name="includeFolder">If the folder itself goes in the archive (entries relative to its parent) or only its contents.</param>
 		/// <param name="totalBytes">Sum of the file sizes.</param>
 		/// <param name="error">The failure when the collection fails.</param>
 		/// <returns>The files, or null when a folder could not be enumerated.</returns>
-		private static List<ArchiveFile>? CollectFiles(string[] folderPaths, bool includeFolder, out long totalBytes, out ApiError error) {
+		private static List<ArchiveFile>? CollectFiles(string[] folderPaths, bool includeFolder, string outputFile, out long totalBytes, out ApiError error) {
 			List<ArchiveFile> files = new List<ArchiveFile>();
 			totalBytes = 0;
 			error = ApiError.None;
@@ -59,6 +81,8 @@ namespace Kltv.Kombine.Api {
 					// Entry names are relative to the folder parent when the folder itself goes in, never absolute
 					string root = (includeFolder && folder.Parent != null) ? folder.Parent.FullName : folder.FullName;
 					foreach (FileInfo file in folder.GetFiles("*", SearchOption.AllDirectories)) {
+						if (SamePath(file.FullName, outputFile))
+							continue;
 						string entry = Path.GetRelativePath(root, file.FullName).Replace('\\', '/');
 						files.Add(new ArchiveFile(file.FullName, entry, file.Length));
 						totalBytes += file.Length;

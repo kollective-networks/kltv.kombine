@@ -333,7 +333,7 @@ namespace Kltv.Kombine {
 		/// <summary>
 		/// Environment variables to be passed to the child process
 		/// </summary>
-		public Dictionary<string,string> Environment { get; set; } = new Dictionary<string, string>();
+		public Dictionary<string,string>? Environment { get; set; }
 
 		// ----------------------------------------------------------------------------------------------
 		// Standard input
@@ -609,16 +609,12 @@ namespace Kltv.Kombine {
 					// -> ProcessInfo.Domain 
 					// -> ProcessInfo.UserName
 					// -> ProcessInfo.Password / PasswordInClearText
-					// Set Environment if we've. If Environment is empty, we don't set it and we leave the current environment to be used
-					if (!UseShell){
-						// Under shell we cannot set the environment
-						// This is just weird.
-						if (Environment.Count > 0) {
-							foreach(KeyValuePair<string,string> entry in Environment) {
-								ProcessInfo.EnvironmentVariables[entry.Key] =  entry.Value;
-							}
-						}
-					}
+			// A script supplies a complete snapshot, including removals. Only a null snapshot inherits.
+			if (!UseShell && Environment != null) {
+				ProcessInfo.Environment.Clear();
+				foreach (var entry in Environment)
+					ProcessInfo.Environment[entry.Key] = entry.Value;
+			}
 					// Set redirections
 					// Redirections are not possible if we're launching the tool through the predefined OS Shell
 					// so, in case of use shell, output trap will be disabled 

@@ -7,6 +7,10 @@
 
 ### Bugfixes
 
+- Git protects untracked work on guarded resets and honors tag options during pull. Modder validates originals and leaves a project alone after journal retirement.
+- ZIP and TAR preserve prior archives on failure. Binary generators reject overlapping files and recover from invalid dependency records. Clang relinks when a new library takes precedence.
+- Child tools honor environment removals. Cancellation drains callbacks before queue reuse. Scoped copy failures stop child scripts. Inactive directives and mixed JSON properties are handled correctly.
+- Release retries verify changelog edits and existing GitHub assets. Large GitHub file reads follow the original blob SHA.
 - The engine restores a caller's folder stack, rejects missing script folders, skips inactive module loads and preserves argument boundaries. A tool completion callback can wait for another command.
 - Failed downloads preserve prior files. Folder copies reject recursive destinations. ZIP and TAR retain empty directories. Modder retires only recorded backups and checks ownership of additions.
 - Release recovery verifies the tagged changelog commit and package manifest. Failed version restoration retains its backup. Git updates inherited settings together and GitHub retries transient account failures.

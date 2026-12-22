@@ -387,6 +387,12 @@ public class Bin2cpp {
 	/// exists, no friendly name or symbol repeats. Fills Symbols.
 	/// </summary>
 	private bool Prepare(KList bin, KList outputs, Result result) {
+		var comparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+		var reserved = new HashSet<string>(bin.Select(b => Path.GetFullPath(b.ToString())), comparer);
+		foreach (string path in outputs.Select(o => Path.GetFullPath(o.ToString())).Distinct(comparer)) {
+			if (!reserved.Add(path) || !reserved.Add(RecordFile(path)))
+				return Fail(ErrorCode.InvalidArgument, "output or dependency record overlaps another file: " + path, "Generate");
+		}
 		HashSet<string> friendly = new HashSet<string>();
 		HashSet<string> symbols = new HashSet<string>();
 		for (int i = 0; i < bin.Count(); i++) {
@@ -507,7 +513,10 @@ public class Bin2cpp {
 				return false;
 			seen++;
 			// Same date and size: unchanged without reading it; otherwise the content decides
-			if ((long?)entry["date"] == fi.LastWriteTimeUtc.Ticks && (long?)entry["size"] == fi.Length)
+			if (entry["date"] is not JsonValue date || !date.TryGetValue<long>(out long ticks)
+				|| entry["size"] is not JsonValue size || !size.TryGetValue<long>(out long length))
+				return false;
+			if (ticks == fi.LastWriteTimeUtc.Ticks && length == fi.Length)
 				continue;
 			if (HashFile(path) != (entry["hash"]?.ToString() ?? string.Empty))
 				return false;

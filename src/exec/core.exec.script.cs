@@ -187,10 +187,7 @@ string ParentScriptFolder { get { return Folders.ParentScriptFolder; } }
 			Regex declaration = new Regex(@"^\s*#pragma\s+kombine\s+requires\s+(\d+)\.(\d+)\b", RegexOptions.IgnoreCase);
 			int required = 0;
 			string requiredText = string.Empty;
-			int count = 0;
-			foreach (string line in lines) {
-				if (count++ >= 40)
-					break;
+			foreach (string line in Modules.ActivePragmas(lines)) {
 				Match m = declaration.Match(line);
 				if (!m.Success)
 					continue;

@@ -129,16 +129,23 @@ namespace Kltv.Kombine {
 		/// </summary>
 		internal static bool IsModuleFile(string path) {
 			try {
-				int count = 0;
-				foreach (string line in File.ReadLines(path)) {
-					if (count++ >= 40)
-						break;
-					if (ModulePragma.IsMatch(line))
-						return true;
-				}
-			} catch {
+				return ActivePragmas(File.ReadLines(path)).Any(line => ModulePragma.IsMatch(line));
+			} catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+				return false;
 			}
-			return false;
+		}
+
+		// Read the original line since Roslyn preserves unrecognised pragma tokens as skipped trivia.
+		internal static IEnumerable<string> ActivePragmas(IEnumerable<string> lines) {
+			string header = string.Join("\n", lines.Take(40));
+			if (!header.Contains("kombine", StringComparison.OrdinalIgnoreCase))
+				yield break;
+			SourceText source = SourceText.From(header);
+			var root = CSharpSyntaxTree.ParseText(source, ScriptOptions).GetCompilationUnitRoot();
+			foreach (SyntaxTrivia trivia in root.DescendantTrivia()) {
+				if (trivia.GetStructure() is DirectiveTriviaSyntax { IsActive: true })
+					yield return source.Lines.GetLineFromPosition(trivia.SpanStart).ToString();
+			}
 		}
 
 		/// <summary>
@@ -156,7 +163,7 @@ namespace Kltv.Kombine {
 		// before compilation, keeping line and column numbers intact in scripts and helpers.
 		internal static SourceText ActiveSource(SourceText source) {
 			string text = source.ToString();
-			if (!text.Contains("#load") || !text.Contains("#if") && !Regex.IsMatch(text, @"#\s+if\b"))
+			if (!Regex.IsMatch(text, @"#\s*load\b") || !Regex.IsMatch(text, @"#\s*if\b"))
 				return source;
 			var root = CSharpSyntaxTree.ParseText(source, ScriptOptions).GetCompilationUnitRoot();
 			var changes = new List<TextChange>();
